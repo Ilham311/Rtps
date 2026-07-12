@@ -28,7 +28,7 @@ rtmp {
 
 http {
     server {
-        listen      8080;
+        listen      ${PORT};
 
         location /stat {
             rtmp_stat all;

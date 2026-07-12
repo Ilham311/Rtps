@@ -14,6 +14,7 @@ RUN apt-get update && \
         wget \
         ffmpeg \
         ca-certificates \
+        gettext-base \
         && rm -rf /var/lib/apt/lists/*
 
 # Download and extract NGINX source
@@ -38,6 +39,11 @@ RUN ./configure \
 # Make NGINX executable available in PATH
 ENV PATH="/usr/local/nginx/sbin:${PATH}"
 
+# Add default nginx.conf template and start script
+COPY nginx.conf.template /usr/local/nginx/conf/nginx.conf.template
+COPY start.sh /start.sh
+RUN chmod +x /start.sh
+
 # Expose RTMP and HTTP ports
 EXPOSE 1935 8080
 
@@ -45,8 +51,5 @@ EXPOSE 1935 8080
 RUN ln -sf /dev/stdout /usr/local/nginx/logs/access.log && \
     ln -sf /dev/stderr /usr/local/nginx/logs/error.log
 
-# Command to run NGINX in the foreground
-CMD ["nginx", "-g", "daemon off;"]
-
-# Add default nginx.conf
-COPY nginx.conf /usr/local/nginx/conf/nginx.conf
+# Use the start script to inject PORT at runtime
+CMD ["/start.sh"]
