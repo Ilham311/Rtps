@@ -45,7 +45,7 @@ COPY start.sh /start.sh
 RUN chmod +x /start.sh
 
 # Expose RTMP and HTTP ports
-EXPOSE 1935 8080
+EXPOSE 1935 8080 1945
 
 # Forward request and error logs to docker log collector
 RUN ln -sf /dev/stdout /usr/local/nginx/logs/access.log && \

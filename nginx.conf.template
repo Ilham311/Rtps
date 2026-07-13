@@ -8,7 +8,7 @@ events {
 
 rtmp {
     server {
-        listen 1935;
+        listen ${RTMP_PORT};
 
         application myapp {
             live on;
