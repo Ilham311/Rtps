@@ -1,4 +1,4 @@
-FROM ubuntu:latest
+FROM ubuntu:22.04
 
 # Set environment variables for non-interactive apt installs
 ENV DEBIAN_FRONTEND=noninteractive
