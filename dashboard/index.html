@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rtps dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%239147ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <div>
+          <h1 class="brand-name">Rtps</h1>
+          <p class="brand-sub">Broadcast console</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="live-pill" class="pill" hidden>
+          <span class="dot dot-live" aria-hidden="true"></span>
+          <span id="live-count">0 live</span>
+        </span>
+        <span id="conn-pill" class="pill">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="conn-text">Menghubungkan</span>
+        </span>
+        <button id="refresh-btn" class="btn" type="button">Refresh</button>
+        <a class="btn" href="/watch">Buka watch</a>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" role="status" hidden>
+      <span id="banner-text"></span>
+      <button id="banner-retry" class="btn" type="button">Coba lagi</button>
+    </div>
+
+    <div id="loading" class="grid" aria-hidden="true">
+      <div class="col">
+        <section class="card">
+          <div class="skeleton skeleton-block"></div>
+          <div class="card-body">
+            <div class="skeleton skeleton-line w40"></div>
+            <div class="skeleton skeleton-line w60"></div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-body">
+            <div class="skeleton skeleton-line"></div>
+            <div class="skeleton skeleton-line"></div>
+            <div class="skeleton skeleton-line w60"></div>
+          </div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="card">
+          <div class="card-body">
+            <div class="skeleton skeleton-line w60"></div>
+            <div class="skeleton skeleton-line w40"></div>
+            <div class="skeleton skeleton-line"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <main id="app" class="grid" hidden>
+      <div class="col">
+        <section class="card" aria-labelledby="preview-title">
+          <div class="card-head">
+            <h2 id="preview-title" class="card-title">Preview</h2>
+            <span id="preview-state" class="state state-idle">idle</span>
+          </div>
+          <div id="preview-frame" class="preview-frame">
+            <video id="preview-video" muted playsinline></video>
+            <span id="tally" class="tally tally-idle">Off air</span>
+            <div id="preview-empty" class="preview-empty" hidden>
+              <p>Belum ada stream yang dipilih.</p>
+            </div>
+          </div>
+          <div class="preview-foot">
+            <span id="preview-name" class="preview-name mono">-</span>
+            <span id="preview-eq" class="equalizer" hidden aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </span>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="streams-title">
+          <div class="card-head">
+            <h2 id="streams-title" class="card-title">Live streams</h2>
+            <span id="streams-count" class="card-note">0 stream</span>
+          </div>
+          <div id="streams-body"></div>
+        </section>
+
+        <section class="card" aria-labelledby="conns-title">
+          <div class="card-head">
+            <h2 id="conns-title" class="card-title">Koneksi RTMP</h2>
+            <span id="conns-count" class="card-note">0 koneksi</span>
+          </div>
+          <div id="conns-body"></div>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="card" aria-labelledby="onair-title">
+          <div class="card-head">
+            <h2 id="onair-title" class="card-title">Now on air</h2>
+            <span id="onair-state" class="state state-idle">idle</span>
+          </div>
+          <div id="onair-body" class="card-body"></div>
+        </section>
+
+        <section class="card" aria-labelledby="publish-title">
+          <div class="card-head">
+            <h2 id="publish-title" class="card-title">Publish</h2>
+          </div>
+          <div id="publish-body" class="card-body"></div>
+        </section>
+
+        <section class="card" aria-labelledby="settings-title">
+          <div class="card-head">
+            <h2 id="settings-title" class="card-title">Server</h2>
+          </div>
+          <div id="settings-body" class="card-body"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/assets/dashboard.js"></script>
+</body>
+</html>

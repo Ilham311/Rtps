@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rtps watch</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%239147ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="watch-shell">
+    <header class="watch-head">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <div>
+          <h1 class="brand-name">Rtps watch</h1>
+          <p class="brand-sub">Tonton stream langsung</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="live-pill" class="pill pill-live" hidden>
+          <span class="dot dot-live" aria-hidden="true"></span>
+          <span id="live-count">0 live</span>
+        </span>
+        <a class="btn" href="/">Dashboard</a>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" role="status" hidden>
+      <span id="banner-text"></span>
+      <button id="banner-retry" class="btn" type="button">Coba lagi</button>
+    </div>
+
+    <section class="player" aria-label="Player">
+      <div class="player-stage">
+        <video id="video" playsinline></video>
+        <div id="overlay" class="player-overlay">
+          <div>
+            <strong id="overlay-title">Memuat stream</strong>
+            <p id="overlay-text">Mengambil daftar stream dari server.</p>
+          </div>
+        </div>
+      </div>
+      <div class="player-controls">
+        <button id="play-btn" class="ctrl-btn" type="button" aria-label="Putar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button id="mute-btn" class="ctrl-btn" type="button" aria-label="Bisukan">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a6.99 6.99 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg>
+        </button>
+        <input id="volume" class="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <span class="ctrl-spacer"></span>
+        <span id="live-chip" class="live-chip" hidden>
+          <span class="dot dot-live" aria-hidden="true"></span>Live
+        </span>
+        <label class="sr-only" for="quality-select">Kualitas</label>
+        <select id="quality-select" class="ctrl-select" hidden></select>
+        <button id="fullscreen-btn" class="ctrl-btn" type="button" aria-label="Layar penuh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <div class="stream-list" id="stream-list" role="group" aria-label="Pilih stream" style="margin-top: var(--space-4);"></div>
+
+    <div class="watch-info">
+      <span id="player-info">-</span>
+      <span id="player-conn">-</span>
+    </div>
+  </div>
+
+  <script src="/vendor/hls.min.js"></script>
+  <script src="/assets/watch.js"></script>
+</body>
+</html>
