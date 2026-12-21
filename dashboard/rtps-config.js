@@ -1,6 +1,3 @@
-// Rtps config endpoint. GET returns the config file, PUT validates and writes
-// it. Only allowlisted KEY=VALUE lines are accepted; the file is replaced
-// atomically and the previous version is kept as a backup.
 import fs from 'fs';
 
 const ALLOWED = [
@@ -14,10 +11,13 @@ const ALLOWED = [
   'HLS_DIRECTORY', 'HLS_ALWAYS_REMUX', 'HLS_ALLOW_ORIGINS',
   'PATH_MAX_READERS', 'READ_TIMEOUT', 'WRITE_QUEUE_SIZE',
   'HOOK_ONLINE', 'HOOK_UNAVAILABLE', 'HOOK_READ', 'HOOK_UNREAD',
-  'METRICS_ENABLE',
+  'METRICS_ENABLE'
 ];
 
+const SECRET_KEYS = ['STREAM_KEY', 'DASHBOARD_PASS'];
+const SECRET_MASK = '***';
 const MAX_BODY = 64 * 1024;
+const SAMPLES = 300;
 
 function fail(r, code, message) {
   r.headersOut['Content-Type'] = 'text/plain; charset=utf-8';
@@ -37,7 +37,7 @@ function validateLine(line) {
   const value = line.slice(idx + 1);
   if (ALLOWED.indexOf(key) === -1) return 'unknown key: ' + key;
   if (/[\r\n]/.test(value)) return 'newline in value: ' + key;
-  if (key === 'STREAM_KEY' && value !== '' && !/^[A-Za-z0-9_-]{4,64}$/.test(value)) {
+  if (key === 'STREAM_KEY' && value !== '' && value !== SECRET_MASK && !/^[A-Za-z0-9_-]{4,64}$/.test(value)) {
     return 'invalid STREAM_KEY (4-64 of A-Za-z0-9_-)';
   }
   if (key === 'HOOK_ONLINE' || key === 'HOOK_UNAVAILABLE' || key === 'HOOK_READ' || key === 'HOOK_UNREAD') {
@@ -46,38 +46,86 @@ function validateLine(line) {
   return null;
 }
 
+function maskText(text) {
+  const lines = text.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let replaced = line;
+    for (let k = 0; k < SECRET_KEYS.length; k++) {
+      const key = SECRET_KEYS[k];
+      if (line.indexOf(key + '=') === 0) {
+        const value = line.slice(key.length + 1);
+        if (value !== '') replaced = key + '=' + SECRET_MASK;
+        break;
+      }
+    }
+    out.push(replaced);
+  }
+  return out.join('\n');
+}
+
 function get(r) {
   const path = configPath(r);
   try {
     const data = fs.readFileSync(path, 'utf8');
     r.headersOut['Content-Type'] = 'text/plain; charset=utf-8';
     r.headersOut['Cache-Control'] = 'no-store';
-    r.return(200, data);
+    r.return(200, maskText(data));
   } catch (e) {
     fail(r, 500, 'cannot read ' + path + ': ' + e.message);
   }
 }
 
-function put(r) {
-  // Basic auth credentials are re-sent by the browser, so a page on another
-  // origin could PUT here. A cross-origin text/plain PUT is a CORS "simple
-  // request" that needs no preflight, so refuse any request whose Origin does
-  // not match this host. Same-origin PUTs either omit Origin or match it.
-  const origin = r.headersIn['Origin'];
-  if (origin) {
-    const host = r.headersIn['Host'] || '';
-    // Compare the origin's authority (scheme://authority) to this host without
-    // relying on URL, which is not guaranteed in every njs build.
-    const m = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)\/?$/i.exec(origin);
-    if (!m || m[1] !== host) {
-      return fail(r, 403, 'cross-origin config writes are not allowed');
-    }
+function restoreSecrets(r, incoming, previous) {
+  const prev = {};
+  const prevLines = previous.split('\n');
+  for (let i = 0; i < prevLines.length; i++) {
+    const idx = prevLines[i].indexOf('=');
+    if (idx <= 0) continue;
+    prev[prevLines[i].slice(0, idx).trim()] = prevLines[i].slice(idx + 1);
   }
+  const lines = incoming.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const idx = lines[i].indexOf('=');
+    if (idx > 0) {
+      const key = lines[i].slice(0, idx).trim();
+      const value = lines[i].slice(idx + 1);
+      if (value === SECRET_MASK) {
+        out.push(key + '=' + (prev[key] !== undefined ? prev[key] : ''));
+        continue;
+      }
+    }
+    out.push(lines[i]);
+  }
+  return out.join('\n');
+}
+
+function originAllowed(r) {
+  const origin = r.headersIn['Origin'];
+  if (!origin) return true;
+  const host = r.headersIn['Host'] || '';
+  const m = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)\/?$/i.exec(origin);
+  return !!(m && m[1] === host);
+}
+
+function put(r) {
+  if (!originAllowed(r)) return fail(r, 403, 'cross-origin config writes are not allowed');
 
   const body = r.requestText || '';
   if (body.length > MAX_BODY) return fail(r, 413, 'config too large');
 
-  const lines = body.replace(/\r/g, '').split('\n');
+  const path = configPath(r);
+  let previous = '';
+  try {
+    previous = fs.readFileSync(path, 'utf8');
+  } catch (e0) {
+    previous = '';
+  }
+
+  const restored = restoreSecrets(r, body.replace(/\r/g, ''), previous);
+  const lines = restored.split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const err = validateLine(lines[i]);
@@ -86,7 +134,6 @@ function put(r) {
   }
   while (out.length && out[out.length - 1] === '') out.pop();
 
-  const path = configPath(r);
   const tmp = path + '.tmp';
   const text = out.join('\n') + '\n';
   try {
@@ -94,17 +141,15 @@ function put(r) {
     const backup = path + '.bak';
     try {
       fs.unlinkSync(backup);
-    } catch (e0) {
-      // no previous backup
+    } catch (e1) {
     }
     try {
       fs.copyFileSync(path, backup);
-    } catch (e1) {
-      // first write, nothing to back up
+    } catch (e2) {
     }
     fs.renameSync(tmp, path);
     r.headersOut['Cache-Control'] = 'no-store';
-    r.return(200, text);
+    r.return(200, maskText(text));
   } catch (e) {
     fail(r, 500, 'cannot write ' + path + ': ' + e.message);
   }
@@ -117,21 +162,11 @@ function handler(r) {
   return get(r);
 }
 
-/* ---------- recordings browser ----------
- * Adapted from mediamtx-connect's recordings-fs: resolve a requested stream
- * name inside the recordings directory and refuse anything that escapes it,
- * then list the segment files. MediaMTX writes <dir>/<app>/<name>/<ts>.<ext>.
- */
-
-// safeJoin returns base/segments or null when the result escapes base. A path
-// name that would resolve outside the recordings root is rejected outright.
 function safeJoin(base, segments) {
-  var baseAbs = base.replace(/\/+$/, '');
-  var rel = segments.join('/');
-  // Reject any segment that is empty, '.', '..', or absolute.
-  var parts = rel.split('/');
-  for (var i = 0; i < parts.length; i++) {
-    var p = parts[i];
+  const baseAbs = base.replace(/\/+$/, '');
+  const parts = segments.join('/').split('/');
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
     if (p === '' || p === '.' || p === '..' || p.indexOf('\0') !== -1) return null;
   }
   return baseAbs + '/' + parts.join('/');
@@ -139,41 +174,43 @@ function safeJoin(base, segments) {
 
 function isRecordingSegment(name) {
   if (name.charAt(0) === '.') return false;
-  var m = /\.(mp4|ts|mkv|flv)$/i.exec(name);
-  return !!m;
+  return !!/(\.mp4|\.ts|\.mkv|\.flv)$/i.exec(name);
 }
 
 function recordings(r) {
-  var base = r.variables.rtps_record_dir;
-  if (!base) return fail(r, 503, 'recordings directory is not configured');
-  // Optional ?stream=live/name filters to one stream's directory.
-  var stream = r.args.stream || '';
-  var want = stream ? stream.split('/') : null;
+  const base = r.variables.rtps_record_dir;
+  if (!base || base === '/nonexistent-rtps-recordings') return fail(r, 503, 'recordings directory is not configured');
+  const stream = r.args.stream || '';
+  const want = stream ? stream.split('/') : null;
 
   r.headersOut['Cache-Control'] = 'no-store';
   r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
 
   try {
-    var dirs = fs.readdirSync(base, { withFileTypes: true });
-    var out = [];
-    for (var i = 0; i < dirs.length; i++) {
+    const dirs = fs.readdirSync(base, { withFileTypes: true });
+    const out = [];
+    for (let i = 0; i < dirs.length; i++) {
       if (!dirs[i].isDirectory()) continue;
-      var appDir = safeJoin(base, [dirs[i].name]);
+      const appDir = safeJoin(base, [dirs[i].name]);
       if (!appDir) continue;
-      var subs = fs.readdirSync(appDir, { withFileTypes: true });
-      for (var j = 0; j < subs.length; j++) {
+      const subs = fs.readdirSync(appDir, { withFileTypes: true });
+      for (let j = 0; j < subs.length; j++) {
         if (!subs[j].isDirectory()) continue;
         if (want && (dirs[i].name !== want[0] || subs[j].name !== want[1])) continue;
-        var streamDir = safeJoin(base, [dirs[i].name, subs[j].name]);
+        const streamDir = safeJoin(base, [dirs[i].name, subs[j].name]);
         if (!streamDir) continue;
-        var entries = fs.readdirSync(streamDir);
-        var files = [];
-        for (var k = 0; k < entries.length; k++) {
+        const entries = fs.readdirSync(streamDir);
+        const files = [];
+        for (let k = 0; k < entries.length; k++) {
           if (!isRecordingSegment(entries[k])) continue;
-          var full = safeJoin(base, [dirs[i].name, subs[j].name, entries[k]]);
+          const full = safeJoin(base, [dirs[i].name, subs[j].name, entries[k]]);
           if (!full) continue;
-          var st;
-          try { st = fs.statSync(full); } catch (e) { continue; }
+          let st;
+          try {
+            st = fs.statSync(full);
+          } catch (e) {
+            continue;
+          }
           files.push({ name: entries[k], size: st.size, mtime: st.mtime.toISOString() });
         }
         files.sort(function (a, b) { return a.name < b.name ? 1 : -1; });
@@ -190,4 +227,382 @@ function recordings(r) {
   }
 }
 
-export default { handler, recordings };
+function recordFile(r) {
+  const base = r.variables.rtps_record_dir;
+  if (!base || base === '/nonexistent-rtps-recordings') return fail(r, 503, 'recordings directory is not configured');
+  const app = r.args.app || '';
+  const stream = r.args.stream || '';
+  const file = r.args.file || '';
+  const full = safeJoin(base, [app, stream, file]);
+  if (!full || !isRecordingSegment(file)) return fail(r, 400, 'invalid recording path');
+  let real;
+  try {
+    real = fs.realpathSync(full);
+  } catch (e) {
+    return fail(r, 404, 'recording not found');
+  }
+  let baseReal;
+  try {
+    baseReal = fs.realpathSync(base.replace(/\/+$/, ''));
+  } catch (e) {
+    return fail(r, 503, 'recordings directory is not configured');
+  }
+  if (real.indexOf(baseReal + '/') !== 0) return fail(r, 400, 'invalid recording path');
+  let st;
+  try {
+    st = fs.statSync(real);
+  } catch (e) {
+    return fail(r, 404, 'recording not found');
+  }
+  if (!st.isFile()) return fail(r, 400, 'not a file');
+  const rel = real.slice(baseReal.length);
+  r.headersOut['X-Accel-Redirect'] = '/_rtps_recordings' + rel;
+  r.headersOut['Content-Disposition'] = 'inline; filename="' + file.replace(/[^A-Za-z0-9._-]/g, '_') + '"';
+  r.headersOut['Cache-Control'] = 'private, no-store';
+  r.return(200, '');
+}
+
+function recordDelete(r) {
+  const base = r.variables.rtps_record_dir;
+  if (!base || base === '/nonexistent-rtps-recordings') return fail(r, 503, 'recordings directory is not configured');
+  const app = r.args.app || '';
+  const stream = r.args.stream || '';
+  const file = r.args.file || '';
+  const full = safeJoin(base, [app, stream, file]);
+  if (!full || !isRecordingSegment(file)) return fail(r, 400, 'invalid recording path');
+  let real;
+  try {
+    real = fs.realpathSync(full);
+  } catch (e) {
+    return fail(r, 404, 'recording not found');
+  }
+  let baseReal;
+  try {
+    baseReal = fs.realpathSync(base.replace(/\/+$/, ''));
+  } catch (e) {
+    return fail(r, 503, 'recordings directory is not configured');
+  }
+  if (real.indexOf(baseReal + '/') !== 0) return fail(r, 400, 'invalid recording path');
+  let st;
+  try {
+    st = fs.statSync(real);
+  } catch (e) {
+    return fail(r, 404, 'recording not found');
+  }
+  if (!st.isFile()) return fail(r, 400, 'not a file');
+  try {
+    fs.unlinkSync(real);
+    r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+    r.headersOut['Cache-Control'] = 'no-store';
+    r.return(200, JSON.stringify({ deleted: file }));
+  } catch (e) {
+    fail(r, 500, 'cannot delete recording: ' + e.message);
+  }
+}
+
+function generateKey() {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+  const bytes = new Uint8Array(64);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length && out.length < 32; i++) {
+    if (bytes[i] < 248) out += alpha.charAt(bytes[i] % 64);
+  }
+  return out;
+}
+
+function rotateKey(r) {
+  if (!originAllowed(r)) return fail(r, 403, 'cross-origin writes are not allowed');
+  const path = configPath(r);
+  let text = '';
+  try {
+    text = fs.readFileSync(path, 'utf8');
+  } catch (e) {
+    return fail(r, 500, 'cannot read ' + path);
+  }
+  const key = generateKey();
+  const lines = text.split('\n');
+  let found = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].indexOf('STREAM_KEY=') === 0) {
+      lines[i] = 'STREAM_KEY=' + key;
+      found = true;
+      break;
+    }
+  }
+  if (!found) lines.push('STREAM_KEY=' + key);
+  const tmp = path + '.tmp';
+  try {
+    fs.writeFileSync(tmp, lines.join('\n') + '\n');
+    const backup = path + '.bak';
+    try {
+      fs.unlinkSync(backup);
+    } catch (e0) {
+    }
+    try {
+      fs.copyFileSync(path, backup);
+    } catch (e1) {
+    }
+    fs.renameSync(tmp, path);
+  } catch (e) {
+    return fail(r, 500, 'cannot write ' + path + ': ' + e.message);
+  }
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(200, JSON.stringify({ streamKey: key, restartRequired: true }));
+}
+
+function readPathTelemetry(raw) {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return {};
+  }
+}
+
+function poll(s) {
+  if (typeof ngx === 'undefined' || !ngx.shared || !ngx.shared.rtps) return;
+  const zone = ngx.shared.rtps;
+  const base = s.variables ? s.variables.rtps_api : '';
+  if (!base) return;
+  const url = base + '/v3/paths/list?itemsPerPage=100';
+  ngx.fetch(url)
+    .then(function (res) {
+      if (!res.ok) throw new Error('status ' + res.status);
+      return res.json();
+    })
+    .then(function (data) {
+      const now = Math.floor(Date.now() / 1000);
+      const items = (data && data.items) || [];
+      const names = [];
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i];
+        if (!p.name) continue;
+        names.push(p.name);
+        const key = 't:' + p.name;
+        const prev = readPathTelemetry(zone.get(key));
+        const inbound = p.inboundBytes || 0;
+        const outbound = p.outboundBytes || 0;
+        let inRate = 0;
+        let outRate = 0;
+        let restart = false;
+        if (typeof prev.in === 'number' && typeof prev.t === 'number' && now > prev.t) {
+          const dt = now - prev.t;
+          const dIn = inbound - prev.in;
+          const dOut = outbound - prev.out;
+          restart = dIn < 0 || dOut < 0;
+          inRate = restart ? 0 : Math.round(dIn / dt);
+          outRate = restart ? 0 : Math.round(dOut / dt);
+        }
+        const series = prev.series ? prev.series : [];
+        let zeroTicks = 0;
+        if (inRate === 0 && p.ready) zeroTicks = (prev.zeroTicks || 0) + 1;
+        if (series.length === 0 || series[series.length - 1].t !== now) {
+          series.push({ t: now, i: inRate, o: outRate, r: p.readerCount || 0, e: p.inboundFramesInError || 0 });
+          while (series.length > SAMPLES) series.shift();
+        }
+        const fePrev = typeof prev.fe === 'number' ? prev.fe : (p.inboundFramesInError || 0);
+        const feNow = p.inboundFramesInError || 0;
+        const feRate = feNow >= fePrev ? feNow - fePrev : 0;
+        zone.set(key, JSON.stringify({
+          in: inbound, out: outbound, t: now,
+          online: !!p.online, ready: !!p.ready, recording: !!p.recording,
+          readers: p.readerCount || 0, fe: feNow, feRate: feRate,
+          zeroTicks: zeroTicks, series: series, restart: restart
+        }));
+      }
+      const prevNames = zone.get('names');
+      if (prevNames) {
+        let arr = [];
+        try {
+          arr = JSON.parse(prevNames);
+        } catch (e0) {
+          arr = [];
+        }
+        for (let i = 0; i < arr.length; i++) {
+          if (names.indexOf(arr[i]) !== -1) continue;
+          const key = 't:' + arr[i];
+          const prev = readPathTelemetry(zone.get(key));
+          if (prev.series) {
+            prev.series.push({ t: now, i: 0, o: 0, r: 0, e: prev.fe || 0 });
+            while (prev.series.length > SAMPLES) prev.series.shift();
+            prev.online = false;
+            prev.ready = false;
+            prev.recording = false;
+            prev.zeroTicks = 0;
+            zone.set(key, JSON.stringify(prev));
+          }
+        }
+      }
+      zone.set('names', JSON.stringify(names));
+      zone.set('engine', JSON.stringify({ ok: true, t: now }));
+    })
+    .catch(function () {
+      zone.set('engine', JSON.stringify({ ok: false, t: Math.floor(Date.now() / 1000) }));
+    });
+}
+
+const STALL_TICKS = 4;
+
+function zoneRead(r) {
+  if (typeof ngx === 'undefined' || !ngx.shared || !ngx.shared.rtps) return null;
+  return ngx.shared.rtps;
+}
+
+function statusOf(prev) {
+  if (!prev || typeof prev.t !== 'number') return 'unknown';
+  if (!prev.online) return 'offline';
+  if (!prev.ready) return 'waiting';
+  if ((prev.zeroTicks || 0) >= STALL_TICKS) return 'stalled';
+  return 'live';
+}
+
+function publicSummary(zone, name, withSeries) {
+  const prev = readPathTelemetry(zone.get('t:' + name));
+  const series = prev.series ? prev.series : [];
+  const last = series.length ? series[series.length - 1] : { i: 0, o: 0, r: 0, e: 0 };
+  const out = {
+    name: name,
+    status: statusOf(prev),
+    online: !!prev.online,
+    ready: !!prev.ready,
+    recording: !!prev.recording,
+    bitrate: { in: last.i, out: last.o },
+    readers: last.r,
+    framesError: prev.feRate || 0,
+    restart: !!prev.restart
+  };
+  if (withSeries) out.series = series;
+  return out;
+}
+
+function playbackState(r) {
+  const zone = zoneRead(r);
+  if (!zone) return false;
+  return zone.get('playback') !== 'off';
+}
+
+function publicPlayback(r) {
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(200, JSON.stringify({ playback: playbackState(r) }));
+}
+
+function publicStatus(r) {
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  const zone = zoneRead(r);
+  if (!zone) {
+    r.return(503, JSON.stringify({ engine: { ok: false }, samples: 0, playback: false, items: [] }));
+    return;
+  }
+  let engine = { ok: false };
+  const m = zone.get('engine');
+  if (m) {
+    try {
+      engine = JSON.parse(m);
+    } catch (e0) {
+      engine = { ok: false };
+    }
+  }
+  const want = r.args.path || '';
+  let names = [];
+  const raw = zone.get('names');
+  if (raw) {
+    try {
+      names = JSON.parse(raw);
+    } catch (e1) {
+      names = [];
+    }
+  }
+  if (want) {
+    r.return(200, JSON.stringify(publicSummary(zone, want, true)));
+    return;
+  }
+  const items = [];
+  for (let i = 0; i < names.length; i++) {
+    items.push(publicSummary(zone, names[i], true));
+  }
+  r.return(200, JSON.stringify({ engine: engine, samples: SAMPLES, playback: playbackState(r), items: items }));
+}
+
+function telemetryDetail(r) {
+  const zone = zoneRead(r);
+  if (!zone) return fail(r, 503, 'telemetry unavailable');
+  const want = r.args.path || '';
+  const range = r.args.range || '5m';
+  if (!want) return fail(r, 400, 'path required');
+  const prev = readPathTelemetry(zone.get('t:' + want));
+  const series = prev.series ? prev.series : [];
+  const now = Math.floor(Date.now() / 1000);
+  const windows = { '1m': 60, '5m': 300, '15m': 900 };
+  const span = windows[range] || 300;
+  const cut = now - span;
+  let pts = series.filter(function (p) { return p.t >= cut; });
+  if (range === '15m') {
+    const agg = [];
+    for (let i = 0; i < pts.length; i += 3) {
+      const a = pts[i];
+      const b = pts[i + 2] || pts[i];
+      agg.push({ t: a.t, i: Math.max(a.i, b.i), o: Math.max(a.o, b.o), r: b.r, e: b.e });
+    }
+    pts = agg;
+  }
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(200, JSON.stringify({ path: want, range: range, points: pts }));
+}
+
+function playbackSet(r) {
+  const zone = zoneRead(r);
+  if (!zone) return fail(r, 503, 'telemetry unavailable');
+  const body = r.requestText || '';
+  let on = true;
+  try {
+    const j = JSON.parse(body);
+    on = !!(j && j.playback);
+  } catch (e) {
+    return fail(r, 400, 'invalid body');
+  }
+  zone.set('playback', on ? 'on' : 'off');
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(200, JSON.stringify({ playback: on }));
+}
+
+function safeHlsPath(uri) {
+  let path = uri.replace(/^\/hls/, '');
+  const q = path.indexOf('?');
+  let query = '';
+  if (q !== -1) {
+    query = path.slice(q);
+    path = path.slice(0, q);
+  }
+  if (/[\r\n\0]/.test(path) || /[\r\n\0]/.test(query)) return null;
+  const segs = path.split('/');
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i] === '..' || segs[i] === '.') return null;
+  }
+  return path + query;
+}
+
+function hlsGuard(r) {
+  if (playbackState(r)) {
+    const rest = safeHlsPath(r.variables.request_uri || r.uri || '');
+    if (rest === null) {
+      r.headersOut['Content-Type'] = 'text/plain; charset=utf-8';
+      r.return(400, 'invalid path');
+      return;
+    }
+    r.headersOut['X-Accel-Redirect'] = '/_rtps_hls' + rest;
+    r.return(200, '');
+    return;
+  }
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(503, JSON.stringify({ status: 'playback-disabled' }));
+}
+
+export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, hlsGuard };
+

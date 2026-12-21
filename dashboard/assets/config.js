@@ -1,5 +1,4 @@
-/* Rtps config editor. Reads and writes MediaMTX settings through the API,
-   and the config file through the generated /api/rtps/config proxy. */
+
 (function () {
   "use strict";
 
@@ -92,7 +91,7 @@
     fileLines.forEach(function (l) {
       if (l.key && LABELS[l.key]) values[l.key] = l.value;
     });
-    // Defaults for keys the file may not mention yet.
+
     Object.keys(LABELS).forEach(function (k) {
       if (values[k] === undefined) values[k] = "";
     });
@@ -190,8 +189,6 @@
     renderGroups();
   }
 
-  /* ---------- writes ---------- */
-
   function writeFile(nextLines) {
     return fetch("/api/rtps/config", {
       method: "PUT",
@@ -200,8 +197,7 @@
       credentials: "same-origin"
     }).then(function (res) {
       if (!res.ok) {
-        // The handler returns a plain-text reason on 4xx/5xx (for example
-        // "invalid config: unknown key: FOO"). Show it, not just the code.
+
         return res.text().then(function (body) {
           var reason = (body || "").trim();
           throw new Error(reason ? reason : "HTTP " + res.status);
@@ -234,8 +230,7 @@
     if (!isDirty()) return;
     els.save.disabled = true;
     setStatus(els.status, "Saving...");
-    // Decide which restart-owned keys changed before buildValues() resets
-    // original to the new values, otherwise the comparison is always false.
+
     var restart = Object.keys(values).some(function (k) {
       return RESTART_KEYS[k] && values[k] !== original[k];
     });
@@ -251,8 +246,6 @@
       setStatus(els.status, "Save failed: " + err.message, "live");
     });
   }
-
-  /* ---------- raw file ---------- */
 
   function renderRaw() {
     els.raw.value = fileLines.map(function (l) {
@@ -276,8 +269,6 @@
       els.rawSave.disabled = !meta.editable;
     });
   }
-
-  /* ---------- runtime panel ---------- */
 
   function renderRuntime(paths) {
     var list = els.runtimeKv;

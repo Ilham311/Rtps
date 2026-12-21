@@ -1,4 +1,4 @@
-/* Rtps public watch page: stream picker, quality selector, custom controls. */
+
 (function () {
   "use strict";
 
@@ -69,6 +69,28 @@
     return q && /^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/.test(q) ? q : null;
   }
 
+  function params() {
+    var q = new URLSearchParams(location.search);
+    return {
+      stream: q.get("stream"),
+      autoplay: q.get("autoplay") !== "0" && q.get("autoplay") !== "false",
+      muted: q.get("muted") !== "0" && q.get("muted") !== "false",
+      controls: q.get("controls") !== "0" && q.get("controls") !== "false"
+    };
+  }
+
+  function applyPlayerParams() {
+    var p = params();
+    els.video.muted = p.muted;
+    els.video.defaultMuted = p.muted;
+    els.video.playsInline = true;
+    if (els.video.setAttribute) {
+      if (p.controls) els.video.setAttribute("controls", "");
+      else els.video.removeAttribute("controls");
+    }
+    return p;
+  }
+
   function playStream(pathName) {
     destroyPlayer();
     loadingStream = true;
@@ -76,6 +98,7 @@
     els.liveChip.hidden = true;
     var url = "/hls/" + encodeURI(pathName) + "/index.m3u8";
     var video = els.video;
+    var p = params();
 
     function onPlaying() {
       loadingStream = false;
@@ -91,28 +114,43 @@
       els.playerConn.textContent = "Failed";
     }
 
-    if (window.Hls && window.Hls.isSupported()) {
-      attachHls(url, video, onError);
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = url;
-      video.addEventListener("loadedmetadata", function () {
-        video.play().catch(function () {});
-      }, { once: true });
-      video.addEventListener("error", function () {
-        onError("This browser cannot play this HLS stream.");
-      }, { once: true });
-    } else {
-      loadHls().then(function () {
+    function start() {
+      if (window.Hls && window.Hls.isSupported()) {
         attachHls(url, video, onError);
-      }).catch(function () {
-        onError("This browser does not support HLS.");
-      });
+      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = url;
+        video.addEventListener("loadedmetadata", function () {
+          if (p.autoplay) video.play().catch(function () {});
+        }, { once: true });
+        video.addEventListener("error", function () {
+          onError("This browser cannot play this HLS stream.");
+        }, { once: true });
+      } else {
+        loadHls().then(function () {
+          attachHls(url, video, onError);
+        }).catch(function () {
+          onError("This browser does not support HLS.");
+        });
+      }
     }
+
+    fetch("/api/rtps/playback", { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : { playback: true }; })
+      .catch(function () { return { playback: true }; })
+      .then(function (d) {
+        if (d && d.playback === false) {
+          loadingStream = false;
+          setOverlay("Playback is off", "The operator has turned off public playback. Check back soon.", true);
+          els.liveChip.hidden = true;
+          els.playerConn.textContent = "Disabled";
+          return;
+        }
+        start();
+      });
 
     video.addEventListener("playing", onPlaying, { once: true });
   }
 
-  /* hls.js is loaded on first play, not with the page. */
   var hlsLoader = null;
   function loadHls() {
     if (window.Hls && window.Hls.isSupported()) return Promise.resolve(window.Hls);
@@ -286,20 +324,32 @@
       });
   }
 
+  function icon(name) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "icon");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "/vendor/icons-sprite.svg#i-" + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  function setIcon(btn, name) {
+    btn.textContent = "";
+    btn.appendChild(icon(name));
+  }
+
   function updatePlayIcon() {
     var playing = !els.video.paused && !els.video.ended;
     els.playBtn.setAttribute("aria-label", playing ? "Jeda" : "Putar");
-    els.playBtn.innerHTML = playing
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+    setIcon(els.playBtn, playing ? "pause" : "play");
   }
 
   function updateMuteIcon() {
     var muted = els.video.muted || els.video.volume === 0;
     els.muteBtn.setAttribute("aria-label", muted ? "Nyalakan suara" : "Bisukan");
-    els.muteBtn.innerHTML = muted
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm18.5 3-2.5-2.5-1.4 1.4L20 13.4l-2.4 2.4 1.4 1.4L21.5 15l1.4-1.4L21.5 12zM16.5 9.6l1.4-1.4L16.5 6.8 14 9.3 11.5 6.8 10.1 8.2 12.6 10.7 10.1 13.2l1.4 1.4L14 12.1l2.5 2.5 1.4-1.4-2.5-2.5z"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4.03v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a6.99 6.99 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg>';
+    setIcon(els.muteBtn, muted ? "volume-x" : "volume-2");
   }
 
   function init() {
@@ -323,6 +373,11 @@
       bannerText: $("banner-text"),
       bannerRetry: $("banner-retry")
     };
+
+    applyPlayerParams();
+    if (!params().controls) {
+      els.playBtn.hidden = true;
+    }
 
     els.playBtn.addEventListener("click", function () {
       if (els.video.paused) {

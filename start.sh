@@ -496,8 +496,9 @@ sed_value() {
 }
 
 # The recordings browser only has a directory to list when recording is on.
-# Strip double quotes: the value goes into a quoted nginx string.
-RECORD_DIR_FOR_NJS=""
+# Strip double quotes: the value goes into a quoted nginx string. When off, use
+# a path that never matches so the internal alias cannot fall back to root.
+RECORD_DIR_FOR_NJS="/nonexistent-rtps-recordings"
 if [ "$RECORD_ENABLE" = "1" ]; then
     RECORD_DIR_FOR_NJS=$(printf '%s' "$RECORD_PATH" | tr -d '"')
 fi
@@ -554,6 +555,8 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     js_import rtps from __HTML__/rtps-config.js;
+    js_shared_dict_zone zone=rtps:1m type=string evict;
+    js_var $rtps_api http://127.0.0.1:__API_PORT__;
     access_log /dev/stdout;
     server_tokens off;
     # Baseline security headers. They apply to every response unless a location
@@ -596,12 +599,9 @@ http {
 
         location = /watch {
             try_files /watch.html =404;
-            # add_header in a location replaces the inherited set, so repeat the
-            # global headers. The dashboard offers an <iframe src="/watch">
-            # embed snippet, so allow same-origin framing here only.
             add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "same-origin" always;
-            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Content-Security-Policy "frame-ancestors *" always;
         }
 
         location = /config {
@@ -609,6 +609,7 @@ http {
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "same-origin" always;
             add_header X-Frame-Options "DENY" always;
+            add_header Content-Security-Policy "frame-ancestors 'none'" always;
             try_files /config.html =404;
         }
 
@@ -620,13 +621,65 @@ http {
             js_content rtps.handler;
         }
 
-        # Recordings browser. Same auth as the dashboard; the handler lists the
-        # recordings directory under a path-traversal guard.
+        location = /api/rtps/rotate-key {
+            __AUTH__
+            limit_except POST { deny all; }
+            set $rtps_conf_file __CONF_FILE__;
+            js_content rtps.rotateKey;
+        }
+
         location = /api/rtps/recordings {
             __AUTH__
             limit_except GET { deny all; }
             set $rtps_record_dir "__RECORD_DIR__";
             js_content rtps.recordings;
+        }
+
+        location = /api/rtps/recordings/file {
+            __AUTH__
+            limit_except GET { deny all; }
+            set $rtps_record_dir "__RECORD_DIR__";
+            js_content rtps.recordFile;
+        }
+
+        location = /api/rtps/recordings/delete {
+            __AUTH__
+            limit_except POST { deny all; }
+            set $rtps_record_dir "__RECORD_DIR__";
+            js_content rtps.recordDelete;
+        }
+
+        location /_rtps_recordings/ {
+            internal;
+            alias __RECORD_DIR__/;
+            add_header Cache-Control "private, no-store" always;
+        }
+
+        location = /api/rtps/playback {
+            limit_except GET { deny all; }
+            js_content rtps.publicPlayback;
+        }
+
+        location = /api/rtps/playback/set {
+            __AUTH__
+            limit_except POST { deny all; }
+            js_content rtps.playbackSet;
+        }
+
+        location = /api/rtps/telemetry {
+            __AUTH__
+            limit_except GET { deny all; }
+            js_content rtps.telemetryDetail;
+        }
+
+        location = /api/rtps/status {
+            limit_except GET { deny all; }
+            js_content rtps.publicStatus;
+        }
+
+        location = /_rtps_poll {
+            internal;
+            js_periodic rtps.poll interval=1s;
         }
 
         location /assets/ {
@@ -646,17 +699,44 @@ http {
         }
 
         location /hls/ {
-            proxy_pass http://127.0.0.1:__HLS_PORT__/;
+            limit_except GET { deny all; }
+            js_content rtps.hlsGuard;
+        }
+
+        location /_rtps_hls/ {
+            internal;
+            limit_except GET { deny all; }
+            rewrite ^/_rtps_hls/(.*)$ /$1 break;
+            proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
-            # MediaMTX trusts loopback proxies (hlsTrustedProxies) and reads the
-            # client from X-Forwarded-For, so pass the real remote address.
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
             proxy_redirect ~^(/.*)$ /hls$1;
             add_header Cache-Control "no-store" always;
+        }
+
+        location /_preview_hls/ {
+            internal;
+            __AUTH__
+            limit_except GET { deny all; }
+            rewrite ^/_preview_hls/(.*)$ /$1 break;
+            proxy_pass http://127.0.0.1:__HLS_PORT__;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header Cookie $http_cookie;
+            proxy_pass_header Set-Cookie;
+            proxy_buffering off;
+            add_header Cache-Control "no-store" always;
+        }
+
+        location /preview/ {
+            __AUTH__
+            limit_except GET { deny all; }
+            rewrite ^/preview/(.*)$ /_preview_hls/$1 last;
         }
 
         location = /api/streams {
@@ -702,6 +782,7 @@ http {
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "same-origin" always;
             add_header X-Frame-Options "DENY" always;
+            add_header Content-Security-Policy "frame-ancestors 'none'" always;
             try_files $uri $uri/ =404;
         }
     }

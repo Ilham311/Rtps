@@ -1,6 +1,4 @@
-/* Rtps dashboard. Data comes from the MediaMTX API through nginx.
-   Layout follows castr.com: a stats bar, a preview workbench and a
-   source setup / playback / monitoring rail. */
+
 (function () {
   "use strict";
 
@@ -14,7 +12,25 @@
   var hlsPath = null;
   var bitrateHistory = new Map();
   var prevTotals = null;
+  var telemetry = {};
+  var telemetryRange = "5m";
+  var rangeSeries = {};
+  var lastPaths = null;
+  var lastConns = null;
+  var sparkChart = null;
+  var sparkEl = null;
   var activeProto = "rtmp";
+
+  function loadTelemetryRange(name) {
+    if (!name) return;
+    fetch("/api/rtps/telemetry?path=" + encodeURIComponent(name) + "&range=" + telemetryRange, { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : { points: [] }; })
+      .then(function (d) {
+        rangeSeries[name] = (d && d.points) || [];
+        if (lastPaths) render(lastPaths, lastConns);
+      })
+      .catch(function () {});
+  }
 
   var els = {};
 
@@ -155,10 +171,6 @@
     return row;
   }
 
-  /* ---------- preview ---------- */
-
-  /* hls.js is 610 KB. Load it only when a preview actually needs it, so the
-     dashboard paints first and an idle dashboard never downloads it. */
   var hlsLoader = null;
   function loadHls() {
     if (window.Hls) return Promise.resolve(window.Hls);
@@ -212,7 +224,7 @@
   }
 
   function startPreview(name) {
-    var url = "/hls/" + encodeURI(name) + "/index.m3u8";
+    var url = "/preview/" + encodeURI(name) + "/index.m3u8";
     if (hlsPath === url) return;
     stopPreview();
     hlsPath = url;
@@ -241,8 +253,6 @@
     }
   }
 
-  /* ---------- stats bar ---------- */
-
   function setHero(id, value) {
     var node = $(id);
     if (!node) return;
@@ -268,8 +278,6 @@
     els.statAudio.textContent = a ? a.codec + (a.codecProps && a.codecProps.sampleRate ? " " + Math.round(a.codecProps.sampleRate / 1000) + "k" : "") : "—";
     els.statAudio.title = a && a.codecProps ? (a.codecProps.sampleRate || "") + " Hz, " + (a.codecProps.channelCount || 1) + " ch" : "";
   }
-
-  /* ---------- streams table ---------- */
 
   function renderStreams(paths) {
     var list = originals(paths);
@@ -392,8 +400,6 @@
     });
   }
 
-  /* ---------- stream health ---------- */
-
   function pushBitrate(name, bytes) {
     var arr = bitrateHistory.get(name);
     if (!arr) {
@@ -404,29 +410,67 @@
     if (arr.length > SPARK_SAMPLES) arr.shift();
   }
 
-  function renderSpark(arr) {
-    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "spark");
-    svg.setAttribute("viewBox", "0 0 300 56");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "Bitrate history");
-    if (!arr.length) return svg;
-    var max = Math.max.apply(null, arr.concat([1]));
-    var step = arr.length > 1 ? 300 / (arr.length - 1) : 0;
-    var pts = arr.map(function (v, i) {
-      var y = 54 - (v / max) * 48;
-      return (i * step).toFixed(1) + "," + y.toFixed(1);
-    });
-    var fill = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
-    fill.setAttribute("class", "spark-fill");
-    fill.setAttribute("points", "0,56 " + pts.join(" ") + " " + ((arr.length - 1) * step).toFixed(1) + ",56");
-    svg.appendChild(fill);
-    var line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("class", "spark-line");
-    line.setAttribute("points", pts.join(" "));
-    svg.appendChild(line);
-    return svg;
+  function cssVar(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name);
+    v = v ? v.trim() : "";
+    return v || fallback;
+  }
+
+  function reducedMotion() {
+    return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function renderSpark(series) {
+    var host = document.createElement("div");
+    host.className = "spark-host";
+    host.setAttribute("role", "img");
+    host.setAttribute("aria-label", "Bitrate history");
+    if (!window.uPlot) {
+      var fb = document.createElement("div");
+      fb.className = "spark-fallback";
+      fb.textContent = series.length + " samples";
+      host.appendChild(fb);
+      return host;
+    }
+    var xs = [];
+    var ys = [];
+    for (var i = 0; i < series.length; i++) {
+      xs.push(i);
+      ys.push(series[i].i || 0);
+    }
+    if (!xs.length) {
+      xs = [0];
+      ys = [0];
+    }
+    var opts = {
+      width: 320,
+      height: 56,
+      pxAlign: 1,
+      cursor: { show: false },
+      legend: { show: false },
+      scales: { x: { time: false } },
+      axes: [{ show: false }, { show: false }],
+      series: [
+        {},
+        {
+          stroke: cssVar("--blue-soft", "#70a8ff"),
+          width: 1.5,
+          fill: cssVar("--blue-12", "rgba(0,98,255,.12)")
+        }
+      ]
+    };
+    var chart = new uPlot(opts, [xs, ys], host);
+    if (!reducedMotion()) {
+      host.classList.add("spark-anim");
+    }
+    var fit = function () {
+      var w = host.clientWidth || 320;
+      chart.setSize({ width: w, height: 56 });
+    };
+    if (window.ResizeObserver) {
+      new ResizeObserver(fit).observe(host);
+    }
+    return host;
   }
 
   function renderOnAir(path) {
@@ -459,14 +503,39 @@
     if (a && a.codec) meta.push(a.codec);
     body.appendChild(el("p", "onair-meta", meta.length ? meta.join(" / ") : "Waiting for codec metadata"));
 
+    var tel = telemetry[path.name];
+    var badges = el("div", "badge-row");
+    var status = tel && tel.status ? tel.status : (live ? "live" : "offline");
+    badges.appendChild(el("span", "badge badge-" + status, status));
+    if (tel && tel.recording) badges.appendChild(el("span", "badge badge-rec", "recording"));
+    if (tel && tel.restart) badges.appendChild(el("span", "badge badge-warn", "reconnected"));
+    if (tel && tel.framesError > 0) badges.appendChild(el("span", "badge badge-live", tel.framesError + " dropped"));
+    body.appendChild(badges);
+
     var hist = bitrateHistory.get(path.name) || [];
-    var current = hist.length ? hist[hist.length - 1] : 0;
+    var ranged = rangeSeries[path.name];
+    var series = ranged && ranged.length ? ranged : (tel && tel.series && tel.series.length ? tel.series : hist.map(function (x) { return { i: x }; }));
+    var current = series.length ? (series[series.length - 1].i || 0) : 0;
 
     var row = el("div", "metric-row");
     row.appendChild(el("span", "metric-label", "Incoming bitrate"));
     row.appendChild(el("span", "metric-value", fmtBitrateText(current)));
     body.appendChild(row);
-    body.appendChild(renderSpark(hist));
+
+    var rangeBar = el("div", "range-bar");
+    ["1m", "5m", "15m"].forEach(function (rg) {
+      var b = el("button", "range-btn" + (telemetryRange === rg ? " is-active" : ""), rg);
+      b.type = "button";
+      b.dataset.range = rg;
+      b.addEventListener("click", function () {
+        telemetryRange = rg;
+        loadTelemetryRange(path.name);
+        renderOnAir(path);
+      });
+      rangeBar.appendChild(b);
+    });
+    body.appendChild(rangeBar);
+    body.appendChild(renderSpark(series));
 
     function metric(label, value) {
       var r = el("div", "metric-row");
@@ -483,8 +552,6 @@
       metric("Audio", aprops.sampleRate + " Hz / " + (aprops.channelCount || 1) + " ch");
     }
   }
-
-  /* ---------- connections ---------- */
 
   function renderConns(conns) {
     els.connsCount.textContent = conns.length + (conns.length === 1 ? " active" : " active");
@@ -508,7 +575,7 @@
     var tbody = el("tbody");
     conns.forEach(function (c) {
       var tr = el("tr");
-      // HLS sessions carry no state; they are readers by definition.
+
       var state = c.state || (c.protocol === "HLS" ? "read" : "-");
       tr.appendChild(el("td", "mono", c.protocol || "RTMP"));
       var stTd = el("td");
@@ -528,13 +595,11 @@
     els.connsBody.appendChild(wrap);
   }
 
-  /* ---------- source setup ---------- */
-
   function renderSource() {
     var body = els.sourceBody;
     body.textContent = "";
     body.classList.remove("tab-panel");
-    // Re-trigger the entrance animation on every tab change.
+
     void body.offsetWidth;
     body.classList.add("tab-panel");
     if (!config) {
@@ -578,8 +643,7 @@
       note.style.marginTop = "var(--space-2)";
       body.appendChild(note);
     }
-    // The example is pasted into a shell, so the key placeholder must not use
-    // <...>, which the shell would treat as redirection.
+
     var cmdKey = config.stream_key_required ? app + "/demo?user=publisher&pass=YOUR_STREAM_KEY" : keyExample;
     var cmd = "ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv \"" + base + "/" + cmdKey + "\"";
     body.appendChild(el("pre", "code-block", cmd));
@@ -594,30 +658,6 @@
     renderSource();
   }
 
-  /* ---------- playback / settings ---------- */
-
-  function renderPlayback() {
-    var body = els.playbackBody;
-    body.textContent = "";
-    if (!config) return;
-    var dl = el("dl", "kv");
-    dl.appendChild(el("dt", null, "HLS variant"));
-    dl.appendChild(el("dd", "mono", config.hls_variant || "-"));
-    dl.appendChild(el("dt", null, "RTMPS"));
-    dl.appendChild(el("dd", "mono", config.rtmps_enabled ? "enabled" : "disabled"));
-    dl.appendChild(el("dt", null, "Adaptive bitrate"));
-    dl.appendChild(el("dd", "mono", config.transcode_enabled ? (config.profiles || []).length + " renditions" : "off"));
-    dl.appendChild(el("dt", null, "Recording"));
-    dl.appendChild(el("dd", "mono", config.recording_enabled ? "on" : "off"));
-    body.appendChild(dl);
-    var link = el("p", "card-note");
-    link.style.marginTop = "var(--space-3)";
-    link.appendChild(document.createTextNode("Watch page: "));
-    var a = el("a", null, location.origin + "/watch");
-    a.href = "/watch";
-    link.appendChild(a);
-    body.appendChild(link);
-  }
 
   function renderSettings() {
     var body = els.settingsBody;
@@ -635,8 +675,6 @@
     row("Config file", config.config_editable ? "editable" : "read-only");
     body.appendChild(dl);
   }
-
-  /* ---------- polling ---------- */
 
   function updateLivePill(paths) {
     var count = originals(paths).filter(isLive).length;
@@ -661,6 +699,8 @@
   }
 
   function render(paths, conns) {
+    lastPaths = paths;
+    lastConns = conns;
     updateLivePill(paths);
     updateBitrates(paths);
     var path = pickSelected(paths);
@@ -680,8 +720,7 @@
   }
 
   function poll() {
-    // A disabled protocol is not routed and its list answers 404. Settle each
-    // request to [] on failure so one absent protocol does not blank the page.
+
     function list(url) {
       return fetchJSON(url).then(function (d) { return (d && d.items) || []; })
         .catch(function () { return []; });
@@ -690,7 +729,8 @@
       list("/api/paths/list"),
       list("/api/rtmp/conns/list"),
       list("/api/rtmps/conns/list"),
-      list("/api/hls/sessions/list")
+      list("/api/hls/sessions/list"),
+      fetchJSON("/api/rtps/status").catch(function () { return { items: [] }; })
     ]).then(function (results) {
       var paths = results[0];
       var conns = [].concat(
@@ -698,6 +738,12 @@
         tag(results[2], "RTMPS"),
         tag(results[3], "HLS")
       );
+      var tel = {};
+      var items = (results[4] && results[4].items) || [];
+      for (var i = 0; i < items.length; i++) {
+        tel[items[i].name] = items[i];
+      }
+      telemetry = tel;
       errorCount = 0;
       hideBanner();
       setConn(true, "Connected");
@@ -745,7 +791,6 @@
       onairBody: $("onair-body"),
       onairState: $("onair-state"),
       sourceBody: $("source-body"),
-      playbackBody: $("playback-body"),
       settingsBody: $("settings-body")
     };
 
@@ -765,14 +810,11 @@
       config = null;
     }).then(function () {
       renderSource();
-      renderPlayback();
       renderSettings();
       startPolling();
     });
   }
 
-  /* One interval, paused while the tab is hidden. Coming back refreshes at
-     once so the figures are never stale after a tab switch. */
   function startPolling() {
     poll();
     var timer = setInterval(function () {

@@ -6,6 +6,7 @@
   <title>Rtps dashboard</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230062ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/vendor/uplot.min.css">
 </head>
 <body>
   <div class="shell">
@@ -106,6 +107,14 @@
           </div>
           <div id="conns-body"></div>
         </section>
+
+        <section class="card" aria-labelledby="rec-title">
+          <div class="card-head">
+            <h2 id="rec-title" class="card-title">Recordings</h2>
+            <span id="rec-count" class="card-note">0 files</span>
+          </div>
+          <div id="rec-body"></div>
+        </section>
       </div>
 
       <aside class="side-col">
@@ -148,6 +157,8 @@
     </div>
   </div>
 
+  <script src="/vendor/uplot.min.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
+  <script src="/assets/player.js" defer></script>
 </body>
 </html>

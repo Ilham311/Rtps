@@ -6,11 +6,10 @@ is watching, what is the encoder sending, and what URL do I paste into OBS".
 The viewer opens `/watch` to play without an account. `/config` lets the
 operator change the setup without touching a file by hand.
 
-References: castr.com (the near-black navy canvas, a stats bar that comes alive
-when live, a preview workbench with a right rail of Source setup / Playback /
-Monitoring, blue as the single action color), Linear and Raycast for the
-surface ladder, hairline borders and quiet type, and Mux / Cloudflare live
-input health for the bitrate sparkline and encoder facts.
+References: castr.com for the broadcast-console hierarchy, Linear and Raycast
+for the surface ladder and hairline borders, and Mux / Cloudflare live input
+health for the bitrate sparkline and encoder facts. Dark technical surface,
+one blue action color, state colors reserved for state.
 
 Signature: the stats bar and the workbench. Six live figures sit in one
 framed strip at the top (status, bandwidth, viewers, resolution, video and
@@ -23,18 +22,22 @@ desk, not an admin table.
 
 Colors (all on `:root`, no raw hex in components):
 
-- Canvas `#06070b`, surface `#0b0e14`, raised `#10141c`, raised-2 `#161b25`.
+- Canvas `#06070b`, surface `#0b0e14`, raised `#10141c`, raised-2 (row hover) `#161b25`.
 - Hairline `#ffffff1a`, soft hairline `#ffffff0d`.
-- Ink `#e7e9ee`, muted `#94a3b8`, dim `#64748b`.
-- Blue `#0062ff`, hover `#2076ff`, soft `#70a8ff`, focus `#60a5fa`.
+- Ink `#e7e9ee`, muted `#94a3b8`, dim `#78889e` (disabled `#64748b`).
+- Blue `#0062ff`, hover `#0052d6`, soft `#70a8ff`, focus `#60a5fa`.
 - Live `#f87171`, ok `#34d399`, warn `#fbbf24`.
 
-Type: Inter for text, Manrope for the display name and the large figures,
-tabular monospace for stream names, byte counts and URLs. Scale in `rem`.
+Type: system UI stack for text, monospace for figures, stream names, byte
+counts and URLs. No network font fetch. Scale in `rem`.
 
 Shape: 8 controls / 12 panels / 16 cards / 20 overlays / pill for chips.
 
 Motion ladder: 140 / 200 / 280 ms with one cubic-bezier `cubic-bezier(.2,.7,.2,1)`.
+
+Fonts are declared as a fallback stack and not loaded from a CDN, so the
+dashboard stays a single self-hosted container. Inter and JetBrains Mono are
+used when present on the client, otherwise the system sans and mono apply.
 
 ## Interaction details
 
@@ -72,8 +75,8 @@ The first paint path is kept small on purpose:
 - A row of four identical rounded KPI cards with drop shadows.
 - Emoji icons, tracked ALL-CAPS eyebrows on every section.
 - Monospace as decoration; it stays on data only.
-- The earlier tokens of this dashboard (`#0e0e10`, purple `#9147ff`) once the
-  reference became castr.com.
+- Palette drift: every color comes from the tokens above, never a raw hex in a
+  component.
 
 ## Gate
 
