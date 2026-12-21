@@ -717,12 +717,12 @@ http {
             rewrite ^/_rtps_hls/(.*)$ /$1 break;
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
-            proxy_set_header Host $host;
+            proxy_set_header Host 127.0.0.1:__HLS_PORT__;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
-            proxy_redirect ~^(/.*)$ /hls$1;
+            proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /hls$1;
             add_header Cache-Control "no-store" always;
         }
 
@@ -733,11 +733,12 @@ http {
             rewrite ^/_preview_hls/(.*)$ /$1 break;
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
-            proxy_set_header Host $host;
+            proxy_set_header Host 127.0.0.1:__HLS_PORT__;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
+            proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /preview$1;
             add_header Cache-Control "no-store" always;
         }
 
