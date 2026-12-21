@@ -296,6 +296,14 @@ else
     RTMP_PORT=1935
 fi
 is_port "$RTMP_PORT" || die "port RTMP tidak valid: $RTMP_PORT"
+
+# Railway sets PORT to the TCP-proxy app port when that is the only exposed
+# port, which then collides with the RTMP listener. The HTTP domain reaches the
+# container on 8080 regardless of PORT, so fall back to 8080 on a collision.
+if [ "$PORT" = "$RTMP_PORT" ]; then
+    echo "rtps: PORT=$PORT sama dengan RTMP_PORT, HTTP pindah ke 8080" >&2
+    PORT=8080
+fi
 # Drift guard: the file wins over the Railway proxy port. If both are set and
 # differ, ingestion will land on a different port than the TCP proxy forwards,
 # so say so instead of failing silently.

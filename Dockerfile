@@ -33,6 +33,6 @@ RUN chmod +x /usr/local/bin/start.sh /usr/local/bin/transcode.sh \
 EXPOSE 8080 1935
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:${PORT:-8080}/healthz || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:${RTPS_HTTP_PORT:-8080}/healthz || exit 1
 
 CMD ["/usr/local/bin/start.sh"]
