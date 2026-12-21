@@ -555,7 +555,7 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     js_import rtps from __HTML__/rtps-config.js;
-    js_shared_dict_zone zone=rtps:1m type=string evict;
+    js_shared_dict_zone zone=rtps:1m timeout=1d type=string evict;
     js_var $rtps_api http://127.0.0.1:__API_PORT__;
     access_log /dev/stdout;
     server_tokens off;
