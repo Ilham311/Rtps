@@ -869,8 +869,37 @@ while [ "$i" -lt 50 ]; do
 done
 [ "$i" -lt 50 ] || die "MediaMTX API tidak siap setelah 10 detik"
 
-"$NGINX_BIN" -g 'daemon off;' -c "$NGINX_CONF" &
-NGINX_PID=$!
+# A redeploy can overlap the old container for a moment, leaving the public
+# RTMP port held. Wait for it to free, then start nginx and confirm it is
+# still alive a moment later (a bind failure makes it exit) before trusting it.
+port_free() {
+    if command -v nc >/dev/null 2>&1; then
+        ! nc -z 127.0.0.1 "$1" >/dev/null 2>&1
+    else
+        return 0
+    fi
+}
+i=0
+while [ "$i" -lt 40 ]; do
+    port_free "$RTMP_PORT" && break
+    i=$((i + 1))
+    sleep 0.5
+done
+
+NGINX_PID=""
+attempt=0
+while [ "$attempt" -lt 10 ]; do
+    attempt=$((attempt + 1))
+    "$NGINX_BIN" -g 'daemon off;' -c "$NGINX_CONF" &
+    NGINX_PID=$!
+    sleep 2
+    if kill -0 "$NGINX_PID" 2>/dev/null; then
+        break
+    fi
+    NGINX_PID=""
+    sleep 1
+done
+[ -n "$NGINX_PID" ] || die "nginx gagal start setelah beberapa percobaan (port $RTMP_PORT?)"
 
 cleanup() {
     kill "$MTX_PID" "$NGINX_PID" 2>/dev/null || true
