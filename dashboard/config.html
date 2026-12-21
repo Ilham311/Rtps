@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rtps config</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230062ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <div>
+          <h1 class="brand-name">Rtps</h1>
+          <p class="brand-sub">Live streaming console</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <nav class="nav" aria-label="Navigasi utama">
+          <a href="/">Dashboard</a>
+          <a href="/config" aria-current="page">Config</a>
+          <a href="/watch">Watch</a>
+        </nav>
+        <span id="conn-pill" class="pill">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="conn-text">Connecting</span>
+        </span>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" role="status" hidden>
+      <span id="banner-text"></span>
+      <button id="banner-retry" class="btn" type="button">Reload</button>
+    </div>
+
+    <div class="workbench">
+      <div class="main-col">
+        <section class="card" aria-labelledby="settings-title">
+          <div class="card-head">
+            <h2 id="settings-title" class="card-title">Streaming settings</h2>
+            <span id="dirty-flag" class="card-note" hidden>Unsaved changes</span>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Config sections" id="form-tabs">
+            <button class="tab" role="tab" aria-selected="true" data-group="general">General</button>
+            <button class="tab" role="tab" aria-selected="false" data-group="security">Security</button>
+            <button class="tab" role="tab" aria-selected="false" data-group="transcode">Adaptive bitrate</button>
+            <button class="tab" role="tab" aria-selected="false" data-group="recording">Recording</button>
+            <button class="tab" role="tab" aria-selected="false" data-group="advanced">Advanced</button>
+          </div>
+          <form id="config-form" class="card-body" novalidate>
+            <div id="form-loading" class="skeleton-wrap">
+              <div class="skeleton skeleton-line w60"></div>
+              <div class="skeleton skeleton-line w40"></div>
+              <div class="skeleton skeleton-line"></div>
+            </div>
+            <div id="form-groups"></div>
+            <div class="form-actions">
+              <span id="form-status" class="card-note"></span>
+              <button id="save-btn" class="btn btn-primary" type="submit" disabled>Save changes</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="raw-title">
+          <div class="card-head">
+            <h2 id="raw-title" class="card-title">Config file</h2>
+            <span class="card-note">KEY=VALUE, edited through the MediaMTX API</span>
+          </div>
+          <div class="card-body">
+            <div id="raw-readonly" class="notice" hidden>
+              The config file is read-only in this deployment. Set RTPS_CONFIG to a writable path or mount /data.
+            </div>
+            <div class="field" id="raw-field">
+              <label for="raw-text">/data/rtps.conf</label>
+              <textarea id="raw-text" spellcheck="false" aria-describedby="raw-hint" disabled></textarea>
+              <span id="raw-hint" class="hint">Keys outside the dashboard form are kept. Restart the service to apply changes.</span>
+            </div>
+            <div class="form-actions">
+              <span id="raw-status" class="card-note"></span>
+              <button id="raw-save" class="btn" type="button" disabled>Save file</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="side-col">
+        <section class="card" aria-labelledby="help-title">
+          <div class="card-head">
+            <h2 id="help-title" class="card-title">How this works</h2>
+          </div>
+          <div class="card-body">
+            <ol class="steps">
+              <li>Changes are written to the running MediaMTX instance through its API. Most paths, users and encoding settings apply immediately.</li>
+              <li>Settings that change listeners (ports, TLS, recording paths) need a service restart. The marker shows which one you touched.</li>
+              <li>The config file keeps the dashboard form and any keys you added by hand. It is the source for the next restart.</li>
+            </ol>
+            <div class="notice" style="margin-top: var(--space-3)">
+              Stream key, dashboard password and the certificate are never shown here.
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="runtime-title">
+          <div class="card-head">
+            <h2 id="runtime-title" class="card-title">Runtime</h2>
+            <a class="card-note" href="/">Open dashboard</a>
+          </div>
+          <div id="runtime-body" class="card-body">
+            <dl class="kv" id="runtime-kv"></dl>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/assets/config.js"></script>
+</body>
+</html>

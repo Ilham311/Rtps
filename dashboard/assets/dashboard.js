@@ -1,4 +1,6 @@
-/* Rtps dashboard: broadcast console. Data comes from MediaMTX API through nginx. */
+/* Rtps dashboard. Data comes from the MediaMTX API through nginx.
+   Layout follows castr.com: a stats bar, a preview workbench and a
+   source setup / playback / monitoring rail. */
 (function () {
   "use strict";
 
@@ -7,18 +9,24 @@
 
   var config = null;
   var selected = null;
-  var lastGood = null;
-  var stale = false;
   var errorCount = 0;
   var hls = null;
   var hlsPath = null;
   var bitrateHistory = new Map();
   var prevTotals = null;
+  var activeProto = "rtmp";
 
   var els = {};
 
   function $(id) {
     return document.getElementById(id);
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
   }
 
   function fmtBytes(n) {
@@ -33,14 +41,6 @@
     return (i === 0 ? v.toFixed(0) : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + " " + units[i];
   }
 
-  function fmtBitrate(bytesPerSec) {
-    if (!bytesPerSec || bytesPerSec <= 0) return "0 kbps";
-    var bits = bytesPerSec * 8;
-    if (bits >= 1e6) return (bits / 1e6).toFixed(2) + " Mbps";
-    if (bits >= 1e3) return (bits / 1e3).toFixed(0) + " kbps";
-    return bits.toFixed(0) + " bps";
-  }
-
   function fmtDuration(iso) {
     if (!iso) return "-";
     var t = Date.parse(iso);
@@ -52,13 +52,6 @@
     if (h > 0) return h + "h " + m + "m";
     if (m > 0) return m + "m " + sec + "s";
     return sec + "s";
-  }
-
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
   }
 
   function streamInfo(path) {
@@ -106,8 +99,7 @@
       }
     }
     var live = list.filter(isLive);
-    if (live.length) return live[0];
-    return list.length ? list[0] : null;
+    return live.length ? live[0] : (list.length ? list[0] : null);
   }
 
   function showBanner(text, isError) {
@@ -124,315 +116,6 @@
     els.connPill.classList.toggle("pill-ok", ok);
     els.connText.textContent = text;
   }
-
-  /* ---------- preview ---------- */
-
-  function stopPreview() {
-    if (hls) {
-      try { hls.destroy(); } catch (e) {}
-      hls = null;
-    }
-    hlsPath = null;
-    els.previewVideo.removeAttribute("src");
-    els.previewVideo.load();
-  }
-
-  function startPreview(name) {
-    var url = "/hls/" + encodeURI(name) + "/index.m3u8";
-    if (hlsPath === url) return;
-    stopPreview();
-    hlsPath = url;
-    var video = els.previewVideo;
-    if (window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({ liveSyncDurationCount: 2, lowLatencyMode: true });
-      hls.loadSource(url);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.ERROR, function (_evt, data) {
-        if (data && data.fatal) {
-          hlsPath = null;
-          console.warn("[preview] hls error", data.type, data.details);
-          stopPreview();
-        }
-      });
-      var p = video.play();
-      if (p && p.catch) p.catch(function () {});
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = url;
-      var p2 = video.play();
-      if (p2 && p2.catch) p2.catch(function () {});
-    }
-  }
-
-  function updatePreview(path) {
-    var live = path && isLive(path);
-    els.previewFrame.classList.toggle("is-live", !!live);
-    els.tally.classList.toggle("tally-idle", !live);
-    els.tally.textContent = live ? "On air" : "Off air";
-    els.previewState.classList.toggle("state-live", !!live);
-    els.previewState.classList.toggle("state-idle", !live);
-    els.previewState.textContent = live ? "live" : "idle";
-    els.previewName.textContent = path ? path.name : "-";
-    els.previewEq.hidden = !live;
-    if (live) {
-      els.previewEmpty.hidden = true;
-      startPreview(path.name);
-    } else {
-      stopPreview();
-      els.previewEmpty.hidden = false;
-      els.previewEmpty.firstElementChild.textContent = path
-        ? "Stream ini sedang offline."
-        : "Belum ada stream. Publish dulu lewat URL di panel Publish.";
-    }
-  }
-
-  /* ---------- streams table ---------- */
-
-  function renderStreams(paths) {
-    var list = originals(paths);
-    els.streamsCount.textContent = list.length + " stream";
-    els.streamsBody.textContent = "";
-    if (!list.length) {
-      var empty = el("div", "empty");
-      empty.appendChild(el("h3", null, "Belum ada stream"));
-      empty.appendChild(el("p", null, "Publish stream pertama dengan ffmpeg atau OBS ke URL di panel Publish."));
-      els.streamsBody.appendChild(empty);
-      return;
-    }
-    var wrap = el("div", "table-wrap");
-    var table = el("table");
-    var thead = el("thead");
-    var hr = el("tr");
-    ["Stream", "Status", "Viewers", "Video", "Bitrate in", "Durasi"].forEach(function (label, i) {
-      hr.appendChild(el("th", i >= 2 ? "num" : null, label));
-    });
-    thead.appendChild(hr);
-    table.appendChild(thead);
-
-    var tbody = el("tbody");
-    list.forEach(function (path) {
-      var live = isLive(path);
-      var info = streamInfo(path);
-      var v = info.video;
-      var props = v && v.codecProps ? v.codecProps : {};
-      var res = props.width && props.height ? props.width + "x" + props.height : "-";
-      var tr = el("tr", "clickable");
-      tr.dataset.name = path.name;
-      if (selected === path.name) tr.classList.add("selected");
-      tr.tabIndex = 0;
-      tr.setAttribute("role", "button");
-      tr.setAttribute("aria-expanded", "false");
-
-      var nameTd = el("td");
-      var nameWrap = el("span", "row-name");
-      nameWrap.appendChild(el("span", "mono", path.name));
-      nameTd.appendChild(nameWrap);
-      tr.appendChild(nameTd);
-
-      var stTd = el("td");
-      var st = el("span", "state " + (live ? "state-live" : "state-idle"));
-      var dot = el("span", "dot");
-      st.appendChild(dot);
-      st.appendChild(document.createTextNode(live ? "live" : "idle"));
-      stTd.appendChild(st);
-      tr.appendChild(stTd);
-
-      tr.appendChild(el("td", "num", String(path.readerCount || 0)));
-      tr.appendChild(el("td", "num", res));
-      var hist = bitrateHistory.get(path.name) || [];
-      tr.appendChild(el("td", "num", live ? fmtBitrate(hist.length ? hist[hist.length - 1] : 0) : "-"));
-      tr.appendChild(el("td", "num", live ? fmtDuration(path.onlineTime) : "-"));
-      tbody.appendChild(tr);
-
-      var detail = el("tr", "detail-row");
-      detail.hidden = true;
-      var td = el("td");
-      td.colSpan = 6;
-      td.appendChild(renderStreamDetail(path, info));
-      detail.appendChild(td);
-      tbody.appendChild(detail);
-
-      function toggle() {
-        var open = detail.hidden;
-        detail.hidden = !open;
-        tr.setAttribute("aria-expanded", open ? "true" : "false");
-        selectStream(path.name);
-      }
-      tr.addEventListener("click", toggle);
-      tr.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          toggle();
-        }
-      });
-    });
-    table.appendChild(tbody);
-    wrap.appendChild(table);
-    els.streamsBody.appendChild(wrap);
-  }
-
-  function renderStreamDetail(path, info) {
-    var grid = el("div", "detail-grid");
-    var items = [
-      ["Source", path.source && path.source.type ? path.source.type : "-"],
-      ["Codec video", info.video ? info.video.codec + (info.video.codecProps && info.video.codecProps.profile ? " " + info.video.codecProps.profile : "") : "-"],
-      ["Codec audio", info.audio ? info.audio.codec : "-"],
-      ["Bytes in", fmtBytes(path.inboundBytes || 0)],
-      ["Bytes out", fmtBytes(path.outboundBytes || 0)],
-      ["Reader", String(path.readerCount || 0)],
-      ["Online sejak", path.onlineTime ? new Date(path.onlineTime).toLocaleString() : "-"],
-      ["Nama konfig", path.confName || "-"]
-    ];
-    items.forEach(function (pair) {
-      var wrap = el("div", "detail-item");
-      var dl = el("dl");
-      dl.style.margin = "0";
-      dl.appendChild(el("dt", null, pair[0]));
-      var dd = el("dd", "mono", pair[1]);
-      dl.appendChild(dd);
-      wrap.appendChild(dl);
-      grid.appendChild(wrap);
-    });
-    return grid;
-  }
-
-  function selectStream(name) {
-    selected = name;
-    var rows = els.streamsBody.querySelectorAll("tr.clickable");
-    rows.forEach(function (r) {
-      r.classList.toggle("selected", r.dataset.name === name);
-    });
-  }
-
-  /* ---------- on air ---------- */
-
-  function pushBitrate(name, bytes) {
-    var arr = bitrateHistory.get(name);
-    if (!arr) {
-      arr = [];
-      bitrateHistory.set(name, arr);
-    }
-    arr.push(bytes);
-    if (arr.length > SPARK_SAMPLES) arr.shift();
-  }
-
-  function renderSpark(arr) {
-    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "spark");
-    svg.setAttribute("viewBox", "0 0 300 48");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "Riwayat bitrate");
-    if (!arr.length) return svg;
-    var max = Math.max.apply(null, arr.concat([1]));
-    var step = arr.length > 1 ? 300 / (arr.length - 1) : 0;
-    var pts = arr.map(function (v, i) {
-      var y = 46 - (v / max) * 42;
-      return (i * step).toFixed(1) + "," + y.toFixed(1);
-    });
-    var fill = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
-    fill.setAttribute("class", "spark-fill");
-    fill.setAttribute("points", "0,48 " + pts.join(" ") + " " + ((arr.length - 1) * step).toFixed(1) + ",48");
-    svg.appendChild(fill);
-    var line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-    line.setAttribute("class", "spark-line");
-    line.setAttribute("points", pts.join(" "));
-    svg.appendChild(line);
-    return svg;
-  }
-
-  function renderOnAir(path) {
-    var body = els.onairBody;
-    body.textContent = "";
-    if (!path) {
-      els.onairState.textContent = "idle";
-      els.onairState.className = "state state-idle";
-      var empty = el("div", "empty");
-      empty.style.padding = "0";
-      empty.appendChild(el("h3", null, "Tidak ada stream dipilih"));
-      empty.appendChild(el("p", null, "Pilih stream di tabel atau publish stream baru."));
-      body.appendChild(empty);
-      return;
-    }
-    var live = isLive(path);
-    var info = streamInfo(path);
-    var v = info.video;
-    var a = info.audio;
-    var props = v && v.codecProps ? v.codecProps : {};
-    var aprops = a && a.codecProps ? a.codecProps : {};
-
-    els.onairState.textContent = live ? "live" : "idle";
-    els.onairState.className = "state " + (live ? "state-live" : "state-idle");
-
-    body.appendChild(el("p", "onair-name mono", path.name));
-    var meta = [];
-    if (props.width && props.height) meta.push(props.width + "x" + props.height);
-    if (v && v.codec) meta.push(v.codec);
-    if (a && a.codec) meta.push(a.codec);
-    body.appendChild(el("p", "onair-meta", meta.length ? meta.join(" / ") : "Menunggu metadata codec"));
-
-    var hist = bitrateHistory.get(path.name) || [];
-    var current = hist.length ? hist[hist.length - 1] : 0;
-
-    function metric(label, value) {
-      var row = el("div", "metric-row");
-      row.appendChild(el("span", "metric-label", label));
-      row.appendChild(el("span", "metric-value", value));
-      body.appendChild(row);
-    }
-
-    metric("Bitrate masuk", fmtBitrate(current));
-    body.appendChild(renderSpark(hist));
-    metric("Viewers", String(path.readerCount || 0));
-    metric("Total masuk", fmtBytes(path.inboundBytes || 0));
-    metric("Total keluar", fmtBytes(path.outboundBytes || 0));
-    metric("Online", live ? fmtDuration(path.onlineTime) : "-");
-    if (aprops.sampleRate) {
-      metric("Audio", aprops.sampleRate + " Hz" + (aprops.channelCount ? " / " + aprops.channelCount + " ch" : ""));
-    }
-  }
-
-  /* ---------- connections ---------- */
-
-  function renderConns(conns) {
-    els.connsCount.textContent = conns.length + " koneksi";
-    els.connsBody.textContent = "";
-    if (!conns.length) {
-      var empty = el("div", "empty");
-      empty.style.padding = "var(--space-5)";
-      empty.appendChild(el("p", null, "Belum ada koneksi RTMP aktif."));
-      els.connsBody.appendChild(empty);
-      return;
-    }
-    var wrap = el("div", "table-wrap");
-    var table = el("table");
-    var thead = el("thead");
-    var hr = el("tr");
-    ["State", "Path", "Alamat", "User", "Agent"].forEach(function (label) {
-      hr.appendChild(el("th", null, label));
-    });
-    thead.appendChild(hr);
-    table.appendChild(thead);
-    var tbody = el("tbody");
-    conns.forEach(function (c) {
-      var tr = el("tr");
-      var stTd = el("td");
-      var st = el("span", "state " + (c.state === "publish" ? "state-live" : "state-idle"));
-      st.appendChild(el("span", "dot"));
-      st.appendChild(document.createTextNode(c.state || "-"));
-      stTd.appendChild(st);
-      tr.appendChild(stTd);
-      tr.appendChild(el("td", "mono", c.path || "-"));
-      tr.appendChild(el("td", "mono", c.remoteAddr || "-"));
-      tr.appendChild(el("td", "mono", c.user || "-"));
-      tr.appendChild(el("td", null, c.userAgent || "-"));
-      tbody.appendChild(tr);
-    });
-    table.appendChild(tbody);
-    wrap.appendChild(table);
-    els.connsBody.appendChild(wrap);
-  }
-
-  /* ---------- publish / server panels ---------- */
 
   function copyButton(value) {
     var btn = el("button", "btn copy-btn", "Copy");
@@ -472,44 +155,462 @@
     return row;
   }
 
-  function renderPublish() {
-    var body = els.publishBody;
+  /* ---------- preview ---------- */
+
+  /* hls.js is 610 KB. Load it only when a preview actually needs it, so the
+     dashboard paints first and an idle dashboard never downloads it. */
+  var hlsLoader = null;
+  function loadHls() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (hlsLoader) return hlsLoader;
+    hlsLoader = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "/vendor/hls.min.js";
+      s.async = true;
+      s.onload = function () { resolve(window.Hls || null); };
+      s.onerror = function () {
+        hlsLoader = null;
+        reject(new Error("hls.js failed to load"));
+      };
+      document.head.appendChild(s);
+    });
+    return hlsLoader;
+  }
+
+  function stopPreview() {
+    if (hls) {
+      try { hls.destroy(); } catch (e) {}
+      hls = null;
+    }
+    hlsPath = null;
+    els.previewVideo.removeAttribute("src");
+    els.previewVideo.load();
+  }
+
+  function playWithHls(url) {
+    var video = els.previewVideo;
+    if (window.MediaSource && window.MediaSource.isTypeSupported("video/mp4; codecs=\"avc1.42E01E,mp4a.40.2\"")) {
+      loadHls().then(function () {
+        if (hlsPath !== url || !window.Hls) return;
+        hls = new window.Hls({ liveSyncDurationCount: 2, lowLatencyMode: true });
+        hls.loadSource(url);
+        hls.attachMedia(video);
+        hls.on(window.Hls.Events.ERROR, function (_evt, data) {
+          if (data && data.fatal) {
+            hlsPath = null;
+            stopPreview();
+          }
+        });
+        var p = video.play();
+        if (p && p.catch) p.catch(function () {});
+      }).catch(function () {});
+    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = url;
+      var p2 = video.play();
+      if (p2 && p2.catch) p2.catch(function () {});
+    }
+  }
+
+  function startPreview(name) {
+    var url = "/hls/" + encodeURI(name) + "/index.m3u8";
+    if (hlsPath === url) return;
+    stopPreview();
+    hlsPath = url;
+    playWithHls(url);
+  }
+
+  function updatePreview(path) {
+    var live = path && isLive(path);
+    els.previewFrame.classList.toggle("is-live", !!live);
+    els.tally.classList.toggle("tally-idle", !live);
+    els.tally.textContent = live ? "On air" : "Off air";
+    els.previewState.classList.toggle("state-live", !!live);
+    els.previewState.classList.toggle("state-idle", !live);
+    els.previewState.textContent = live ? "live" : "idle";
+    els.previewName.textContent = path ? path.name : "-";
+    els.previewEq.hidden = !live;
+    if (live) {
+      els.previewEmpty.hidden = true;
+      startPreview(path.name);
+    } else {
+      stopPreview();
+      els.previewEmpty.hidden = false;
+      els.previewEmpty.firstElementChild.textContent = path
+        ? "This stream is offline."
+        : "Send a stream to see it live here.";
+    }
+  }
+
+  /* ---------- stats bar ---------- */
+
+  function setHero(id, value) {
+    var node = $(id);
+    if (!node) return;
+    node.textContent = value;
+  }
+
+  function updateHero(path) {
+    var live = path && isLive(path);
+    var info = path ? streamInfo(path) : { video: null, audio: null };
+    var v = info.video;
+    var a = info.audio;
+    var props = v && v.codecProps ? v.codecProps : {};
+
+    els.statStatus.textContent = live ? "Live" : "Offline";
+    els.statStatus.parentElement.classList.toggle("is-live", !!live);
+
+    var hist = path ? bitrateHistory.get(path.name) || [] : [];
+    var current = hist.length ? hist[hist.length - 1] : 0;
+    els.statBandwidth.textContent = fmtBitrateText(current);
+    els.statViewers.textContent = path ? String(path.readerCount || 0) : "0";
+    els.statResolution.textContent = props.width && props.height ? props.width + "x" + props.height : "—";
+    els.statVideo.textContent = v ? v.codec : "—";
+    els.statAudio.textContent = a ? a.codec + (a.codecProps && a.codecProps.sampleRate ? " " + Math.round(a.codecProps.sampleRate / 1000) + "k" : "") : "—";
+    els.statAudio.title = a && a.codecProps ? (a.codecProps.sampleRate || "") + " Hz, " + (a.codecProps.channelCount || 1) + " ch" : "";
+  }
+
+  /* ---------- streams table ---------- */
+
+  function renderStreams(paths) {
+    var list = originals(paths);
+    els.streamsCount.textContent = list.length + (list.length === 1 ? " stream" : " streams");
+    els.streamsBody.textContent = "";
+    if (!list.length) {
+      var empty = el("div", "empty");
+      empty.appendChild(el("h3", null, "No streams yet"));
+      empty.appendChild(el("p", null, "Send your first stream with ffmpeg or OBS using the URL in Source setup."));
+      els.streamsBody.appendChild(empty);
+      return;
+    }
+    var wrap = el("div", "table-wrap");
+    var table = el("table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["Stream", "State", "Viewers", "Video", "Bitrate", "Uptime"].forEach(function (label, i) {
+      hr.appendChild(el("th", i >= 2 ? "num" : null, label));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+
+    var tbody = el("tbody");
+    list.forEach(function (path) {
+      var live = isLive(path);
+      var info = streamInfo(path);
+      var v = info.video;
+      var props = v && v.codecProps ? v.codecProps : {};
+      var res = props.width && props.height ? props.width + "x" + props.height : "-";
+      var tr = el("tr", "clickable");
+      tr.dataset.name = path.name;
+      if (selected === path.name) tr.classList.add("selected");
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.setAttribute("aria-expanded", "false");
+
+      var nameTd = el("td");
+      var nameWrap = el("span", "row-name");
+      nameWrap.appendChild(el("span", "mono", path.name));
+      nameTd.appendChild(nameWrap);
+      tr.appendChild(nameTd);
+
+      var stTd = el("td");
+      var st = el("span", "state " + (live ? "state-live" : "state-idle"));
+      st.appendChild(el("span", "dot"));
+      st.appendChild(document.createTextNode(live ? "live" : "idle"));
+      stTd.appendChild(st);
+      tr.appendChild(stTd);
+
+      tr.appendChild(el("td", "num", String(path.readerCount || 0)));
+      tr.appendChild(el("td", "num", res));
+      var hist = bitrateHistory.get(path.name) || [];
+      tr.appendChild(el("td", "num", live ? fmtBitrateText(hist.length ? hist[hist.length - 1] : 0) : "-"));
+      tr.appendChild(el("td", "num", live ? fmtDuration(path.onlineTime) : "-"));
+      tbody.appendChild(tr);
+
+      var detail = el("tr", "detail-row");
+      detail.hidden = true;
+      var td = el("td");
+      td.colSpan = 6;
+      td.appendChild(renderStreamDetail(path, info));
+      detail.appendChild(td);
+      tbody.appendChild(detail);
+
+      function toggle() {
+        var open = detail.hidden;
+        detail.hidden = !open;
+        tr.setAttribute("aria-expanded", open ? "true" : "false");
+        selectStream(path.name);
+      }
+      tr.addEventListener("click", toggle);
+      tr.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle();
+        }
+      });
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    els.streamsBody.appendChild(wrap);
+  }
+
+  function fmtBitrateText(bytesPerSec) {
+    if (!bytesPerSec || bytesPerSec <= 0) return "0 kbps";
+    var bits = bytesPerSec * 8;
+    if (bits >= 1e6) return (bits / 1e6).toFixed(2) + " Mbps";
+    if (bits >= 1e3) return (bits / 1e3).toFixed(0) + " kbps";
+    return bits.toFixed(0) + " bps";
+  }
+
+  function renderStreamDetail(path, info) {
+    var grid = el("div", "detail-grid");
+    var items = [
+      ["Source", path.source && path.source.type ? path.source.type : "-"],
+      ["Video", info.video ? info.video.codec + (info.video.codecProps && info.video.codecProps.profile ? " " + info.video.codecProps.profile : "") : "-"],
+      ["Audio", info.audio ? info.audio.codec : "-"],
+      ["Bytes in", fmtBytes(path.inboundBytes || 0)],
+      ["Bytes out", fmtBytes(path.outboundBytes || 0)],
+      ["Readers", String(path.readerCount || 0)],
+      ["Online since", path.onlineTime ? new Date(path.onlineTime).toLocaleString() : "-"],
+      ["Config", path.confName || "-"]
+    ];
+    items.forEach(function (pair) {
+      var wrap = el("div", "detail-item");
+      var dl = el("dl");
+      dl.style.margin = "0";
+      dl.appendChild(el("dt", null, pair[0]));
+      dl.appendChild(el("dd", "mono", pair[1]));
+      wrap.appendChild(dl);
+      grid.appendChild(wrap);
+    });
+    return grid;
+  }
+
+  function selectStream(name) {
+    selected = name;
+    els.streamsBody.querySelectorAll("tr.clickable").forEach(function (r) {
+      r.classList.toggle("selected", r.dataset.name === name);
+    });
+  }
+
+  /* ---------- stream health ---------- */
+
+  function pushBitrate(name, bytes) {
+    var arr = bitrateHistory.get(name);
+    if (!arr) {
+      arr = [];
+      bitrateHistory.set(name, arr);
+    }
+    arr.push(bytes);
+    if (arr.length > SPARK_SAMPLES) arr.shift();
+  }
+
+  function renderSpark(arr) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "spark");
+    svg.setAttribute("viewBox", "0 0 300 56");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Bitrate history");
+    if (!arr.length) return svg;
+    var max = Math.max.apply(null, arr.concat([1]));
+    var step = arr.length > 1 ? 300 / (arr.length - 1) : 0;
+    var pts = arr.map(function (v, i) {
+      var y = 54 - (v / max) * 48;
+      return (i * step).toFixed(1) + "," + y.toFixed(1);
+    });
+    var fill = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    fill.setAttribute("class", "spark-fill");
+    fill.setAttribute("points", "0,56 " + pts.join(" ") + " " + ((arr.length - 1) * step).toFixed(1) + ",56");
+    svg.appendChild(fill);
+    var line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    line.setAttribute("class", "spark-line");
+    line.setAttribute("points", pts.join(" "));
+    svg.appendChild(line);
+    return svg;
+  }
+
+  function renderOnAir(path) {
+    var body = els.onairBody;
+    body.textContent = "";
+    if (!path) {
+      els.onairState.textContent = "idle";
+      els.onairState.className = "state state-idle";
+      var empty = el("div", "empty");
+      empty.style.padding = "var(--space-5) 0";
+      empty.appendChild(el("h3", null, "No stream selected"));
+      empty.appendChild(el("p", null, "Pick a stream in the table or send a new one."));
+      body.appendChild(empty);
+      return;
+    }
+    var live = isLive(path);
+    var info = streamInfo(path);
+    var v = info.video;
+    var a = info.audio;
+    var props = v && v.codecProps ? v.codecProps : {};
+    var aprops = a && a.codecProps ? a.codecProps : {};
+
+    els.onairState.textContent = live ? "live" : "idle";
+    els.onairState.className = "state " + (live ? "state-live" : "state-idle");
+
+    body.appendChild(el("p", "onair-name mono", path.name));
+    var meta = [];
+    if (props.width && props.height) meta.push(props.width + "x" + props.height);
+    if (v && v.codec) meta.push(v.codec);
+    if (a && a.codec) meta.push(a.codec);
+    body.appendChild(el("p", "onair-meta", meta.length ? meta.join(" / ") : "Waiting for codec metadata"));
+
+    var hist = bitrateHistory.get(path.name) || [];
+    var current = hist.length ? hist[hist.length - 1] : 0;
+
+    var row = el("div", "metric-row");
+    row.appendChild(el("span", "metric-label", "Incoming bitrate"));
+    row.appendChild(el("span", "metric-value", fmtBitrateText(current)));
+    body.appendChild(row);
+    body.appendChild(renderSpark(hist));
+
+    function metric(label, value) {
+      var r = el("div", "metric-row");
+      r.appendChild(el("span", "metric-label", label));
+      r.appendChild(el("span", "metric-value", value));
+      body.appendChild(r);
+    }
+
+    metric("Viewers", String(path.readerCount || 0));
+    metric("Bytes in", fmtBytes(path.inboundBytes || 0));
+    metric("Bytes out", fmtBytes(path.outboundBytes || 0));
+    metric("Uptime", live ? fmtDuration(path.onlineTime) : "-");
+    if (aprops.sampleRate) {
+      metric("Audio", aprops.sampleRate + " Hz / " + (aprops.channelCount || 1) + " ch");
+    }
+  }
+
+  /* ---------- connections ---------- */
+
+  function renderConns(conns) {
+    els.connsCount.textContent = conns.length + (conns.length === 1 ? " active" : " active");
+    els.connsBody.textContent = "";
+    if (!conns.length) {
+      var empty = el("div", "empty");
+      empty.style.padding = "var(--space-5)";
+      empty.appendChild(el("p", null, "No active RTMP connections."));
+      els.connsBody.appendChild(empty);
+      return;
+    }
+    var wrap = el("div", "table-wrap");
+    var table = el("table");
+    var thead = el("thead");
+    var hr = el("tr");
+    ["State", "Path", "Address", "User", "Agent"].forEach(function (label) {
+      hr.appendChild(el("th", null, label));
+    });
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    var tbody = el("tbody");
+    conns.forEach(function (c) {
+      var tr = el("tr");
+      var stTd = el("td");
+      var st = el("span", "state " + (c.state === "publish" ? "state-live" : "state-idle"));
+      st.appendChild(el("span", "dot"));
+      st.appendChild(document.createTextNode(c.state || "-"));
+      stTd.appendChild(st);
+      tr.appendChild(stTd);
+      tr.appendChild(el("td", "mono", c.path || "-"));
+      tr.appendChild(el("td", "mono", c.remoteAddr || "-"));
+      tr.appendChild(el("td", "mono", c.user || "-"));
+      tr.appendChild(el("td", null, c.userAgent || "-"));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    els.connsBody.appendChild(wrap);
+  }
+
+  /* ---------- source setup ---------- */
+
+  function renderSource() {
+    var body = els.sourceBody;
+    body.textContent = "";
+    body.classList.remove("tab-panel");
+    // Re-trigger the entrance animation on every tab change.
+    void body.offsetWidth;
+    body.classList.add("tab-panel");
+    if (!config) {
+      body.appendChild(el("p", "card-note", "Loading configuration..."));
+      return;
+    }
+    var app = config.app || "live";
+    if (activeProto === "hls") {
+      body.appendChild(urlItem("HLS playlist (low latency)", location.origin + "/hls/" + app + "/demo/index.m3u8"));
+      body.appendChild(urlItem("HLS page", location.origin + "/watch"));
+      body.appendChild(el("pre", "code-block", "ffplay -fflags nobuffer -flags low_delay \\\n  \"" + location.origin + "/hls/" + app + "/demo/index.m3u8\""));
+      return;
+    }
+    if (activeProto === "player") {
+      body.appendChild(urlItem("Watch page", location.origin + "/watch"));
+      body.appendChild(urlItem("Direct player link", location.origin + "/watch?stream=" + app + "/demo"));
+      var pre = el("pre", "code-block", '<iframe src="' + location.origin + '/watch?stream=' + app + '/demo" width="960" height="540" allow="autoplay; fullscreen" frameborder="0"></iframe>');
+      body.appendChild(pre);
+      return;
+    }
+
+    var scheme = activeProto === "rtmps" ? "rtmps" : "rtmp";
+    var base = activeProto === "rtmps" ? config.rtmps_url : config.rtmp_url;
+    if (!base) {
+      var steps = el("ol", "steps");
+      steps.appendChild(el("li", null, "Open Settings, Networking in Railway and add a TCP proxy with application port " + (config.rtmp_port || 1935) + "."));
+      steps.appendChild(el("li", null, "The public " + scheme.toUpperCase() + " URL appears here once the proxy is active."));
+      steps.appendChild(el("li", null, "Set PUBLIC_RTMP_URL in /data/rtps.conf to use a custom domain."));
+      body.appendChild(steps);
+      return;
+    }
+    var serverUrl = base;
+    var keyExample = app + "/demo";
+    if (config.stream_key_required) {
+      keyExample += "?user=publisher&pass=<STREAM_KEY>";
+    }
+    body.appendChild(urlItem("Server URL", serverUrl));
+    body.appendChild(urlItem("Stream key", keyExample));
+    if (config.stream_key_required) {
+      var note = el("p", "card-note", "Stream key is required. Append ?user=publisher&pass=<STREAM_KEY> or use the OBS Stream Key field.");
+      note.style.marginTop = "var(--space-2)";
+      body.appendChild(note);
+    }
+    var cmd = "ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv \"" + base + "/" + keyExample + "\"";
+    body.appendChild(el("pre", "code-block", cmd));
+  }
+
+  function selectProto(proto) {
+    activeProto = proto;
+    ["rtmp", "rtmps", "hls", "player"].forEach(function (p) {
+      var t = $("tab-" + p);
+      if (t) t.setAttribute("aria-selected", p === proto ? "true" : "false");
+    });
+    renderSource();
+  }
+
+  /* ---------- playback / settings ---------- */
+
+  function renderPlayback() {
+    var body = els.playbackBody;
     body.textContent = "";
     if (!config) return;
-    var app = config.app || "live";
-    var host = config.rtmp_url;
-    if (!host) {
-      var steps = el("ol", "steps");
-      steps.appendChild(el("li", null, "Buka Settings > Networking di Railway, lalu tambahkan TCP Proxy dengan application port " + (config.rtmp_port || 1935) + "."));
-      steps.appendChild(el("li", null, "Setelah proxy aktif, URL publish muncul di sini otomatis."));
-      steps.appendChild(el("li", null, "Atau isi PUBLIC_RTMP_URL di /data/rtps.conf untuk custom domain."));
-      body.appendChild(steps);
-    } else {
-      var base = host + "/" + app + "/";
-      body.appendChild(urlItem("URL publish RTMP", base + "nama-stream"));
-      if (config.rtmps_enabled && config.rtmps_url) {
-        body.appendChild(urlItem("URL publish RTMPS", config.rtmps_url + "/" + app + "/nama-stream"));
-      }
-      if (config.stream_key_required) {
-        var note = el("p", "card-note", "Stream key wajib. Tambahkan ?user=publisher&pass=<STREAM_KEY> ke URL atau isi field Stream Key di OBS.");
-        note.style.marginTop = "var(--space-3)";
-        body.appendChild(note);
-      }
-      var cmd = "ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv \"" + base + "demo\"";
-      if (config.stream_key_required) {
-        cmd += "?user=publisher&pass=<STREAM_KEY>";
-      }
-      var pre = el("pre", "code-block", cmd);
-      pre.style.marginTop = "var(--space-3)";
-      body.appendChild(pre);
-      var watch = el("p", "card-note");
-      watch.style.marginTop = "var(--space-3)";
-      watch.appendChild(document.createTextNode("Tonton di "));
-      var link = el("a", null, location.origin + "/watch");
-      link.href = "/watch";
-      watch.appendChild(link);
-      body.appendChild(watch);
-    }
+    var dl = el("dl", "kv");
+    dl.appendChild(el("dt", null, "HLS variant"));
+    dl.appendChild(el("dd", "mono", config.hls_variant || "-"));
+    dl.appendChild(el("dt", null, "RTMPS"));
+    dl.appendChild(el("dd", "mono", config.rtmps_enabled ? "enabled" : "disabled"));
+    dl.appendChild(el("dt", null, "Adaptive bitrate"));
+    dl.appendChild(el("dd", "mono", config.transcode_enabled ? (config.profiles || []).length + " renditions" : "off"));
+    dl.appendChild(el("dt", null, "Recording"));
+    dl.appendChild(el("dd", "mono", config.recording_enabled ? "on" : "off"));
+    body.appendChild(dl);
+    var link = el("p", "card-note");
+    link.style.marginTop = "var(--space-3)";
+    link.appendChild(document.createTextNode("Watch page: "));
+    var a = el("a", null, location.origin + "/watch");
+    a.href = "/watch";
+    link.appendChild(a);
+    body.appendChild(link);
   }
 
   function renderSettings() {
@@ -522,11 +623,10 @@
       dl.appendChild(el("dd", "mono", v));
     }
     row("App", config.app || "live");
-    row("HLS", config.hls_variant || "-");
-    row("RTMPS", config.rtmps_enabled ? "aktif" : "nonaktif");
-    row("Transcode", config.transcode_enabled ? (config.profiles || []).join(", ") : "nonaktif");
-    row("Auth dashboard", config.auth_enabled ? "aktif" : "nonaktif");
-    row("Stream key", config.stream_key_required ? "wajib" : "tidak");
+    row("Stream key", config.stream_key_required ? "required" : "not required");
+    row("Dashboard auth", config.auth_enabled ? "enabled" : "disabled");
+    row("Metrics", config.metrics_enabled ? "enabled" : "disabled");
+    row("Config file", config.config_editable ? "editable" : "read-only");
     body.appendChild(dl);
   }
 
@@ -539,12 +639,6 @@
   }
 
   function updateBitrates(paths) {
-    var totalIn = 0;
-    var totalOut = 0;
-    paths.forEach(function (p) {
-      totalIn += p.inboundBytes || 0;
-      totalOut += p.outboundBytes || 0;
-    });
     if (prevTotals && Date.now() > prevTotals.at) {
       var dt = (Date.now() - prevTotals.at) / 1000;
       paths.forEach(function (p) {
@@ -557,7 +651,7 @@
     }
     var byName = {};
     paths.forEach(function (p) { byName[p.name] = p.inboundBytes || 0; });
-    prevTotals = { at: Date.now(), byName: byName, totalIn: totalIn, totalOut: totalOut };
+    prevTotals = { at: Date.now(), byName: byName };
   }
 
   function render(paths, conns) {
@@ -565,6 +659,7 @@
     updateBitrates(paths);
     var path = pickSelected(paths);
     if (path) selected = path.name;
+    updateHero(path);
     renderStreams(paths);
     renderOnAir(path);
     renderConns(conns);
@@ -579,32 +674,18 @@
   }
 
   function poll() {
-    var pathsP = fetchJSON("/api/paths/list");
-    var connsP = fetchJSON("/api/rtmp/conns/list");
-    Promise.all([pathsP, connsP]).then(function (results) {
+    Promise.all([fetchJSON("/api/paths/list"), fetchJSON("/api/rtmp/conns/list")]).then(function (results) {
       var paths = (results[0] && results[0].items) || [];
       var conns = (results[1] && results[1].items) || [];
-      lastGood = { paths: paths, conns: conns };
       errorCount = 0;
-      stale = false;
       hideBanner();
-      setConn(true, "Terhubung");
-      els.loading.hidden = true;
-      els.app.hidden = false;
+      setConn(true, "Connected");
       render(paths, conns);
     }).catch(function (err) {
       errorCount++;
-      if (lastGood) {
-        stale = true;
-        setConn(false, "Data lama");
-        showBanner("Gagal membaca API (" + err.message + "). Menampilkan data terakhir.", true);
-      } else {
-        setConn(false, "Terputus");
-        if (errorCount >= 2) {
-          els.loading.hidden = true;
-          els.app.hidden = true;
-          showBanner("Gagal membaca API (" + err.message + "). Periksa service lalu coba lagi.", true);
-        }
+      setConn(false, "Reconnecting");
+      if (errorCount >= 2) {
+        showBanner("Could not read the API (" + err.message + "). Showing the last snapshot.", true);
       }
     });
   }
@@ -619,8 +700,12 @@
       banner: $("banner"),
       bannerText: $("banner-text"),
       bannerRetry: $("banner-retry"),
-      loading: $("loading"),
-      app: $("app"),
+      statStatus: $("stat-status"),
+      statBandwidth: $("stat-bandwidth"),
+      statViewers: $("stat-viewers"),
+      statResolution: $("stat-resolution"),
+      statVideo: $("stat-video"),
+      statAudio: $("stat-audio"),
       previewFrame: $("preview-frame"),
       previewVideo: $("preview-video"),
       tally: $("tally"),
@@ -634,30 +719,44 @@
       connsCount: $("conns-count"),
       onairBody: $("onair-body"),
       onairState: $("onair-state"),
-      publishBody: $("publish-body"),
+      sourceBody: $("source-body"),
+      playbackBody: $("playback-body"),
       settingsBody: $("settings-body")
     };
 
-    els.refreshBtn.addEventListener("click", function () {
-      poll();
-    });
+    els.refreshBtn.addEventListener("click", poll);
     els.bannerRetry.addEventListener("click", function () {
       errorCount = 0;
       poll();
     });
+    ["rtmp", "rtmps", "hls", "player"].forEach(function (p) {
+      var t = $("tab-" + p);
+      if (t) t.addEventListener("click", function () { selectProto(p); });
+    });
 
     fetchJSON("/config.json").then(function (cfg) {
       config = cfg;
-      renderPublish();
-      renderSettings();
     }).catch(function () {
       config = null;
-      renderPublish();
+    }).then(function () {
+      renderSource();
+      renderPlayback();
       renderSettings();
+      startPolling();
     });
+  }
 
+  /* One interval, paused while the tab is hidden. Coming back refreshes at
+     once so the figures are never stale after a tab switch. */
+  function startPolling() {
     poll();
-    setInterval(poll, POLL_MS);
+    var timer = setInterval(function () {
+      if (!document.hidden) poll();
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) poll();
+    });
+    return function stop() { clearInterval(timer); };
   }
 
   if (document.readyState === "loading") {

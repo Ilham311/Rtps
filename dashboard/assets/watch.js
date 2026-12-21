@@ -64,10 +64,15 @@
     return quality ? name + "_" + quality : name;
   }
 
+  function pickArg() {
+    var q = new URLSearchParams(location.search).get("stream");
+    return q && /^[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/.test(q) ? q : null;
+  }
+
   function playStream(pathName) {
     destroyPlayer();
     loadingStream = true;
-    setOverlay("Memuat stream", pathName, true);
+    setOverlay("Loading stream", pathName, true);
     els.liveChip.hidden = true;
     var url = "/hls/" + encodeURI(pathName) + "/index.m3u8";
     var video = els.video;
@@ -76,51 +81,81 @@
       loadingStream = false;
       setOverlay("", "", false);
       els.liveChip.hidden = false;
-      els.playerConn.textContent = "Terhubung";
+      els.playerConn.textContent = "Connected";
     }
 
     function onError(msg) {
       loadingStream = false;
-      setOverlay("Stream tidak bisa diputar", msg || "Coba pilih kualitas lain atau tunggu stream online.", true);
+      setOverlay("This stream cannot play", msg || "Try another quality, or wait for the stream to come online.", true);
       els.liveChip.hidden = true;
-      els.playerConn.textContent = "Gagal";
+      els.playerConn.textContent = "Failed";
     }
 
     if (window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({
-        liveSyncDurationCount: 2,
-        lowLatencyMode: config && config.hls_variant === "lowLatency",
-        enableWorker: true
-      });
-      hls.loadSource(url);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
-        video.play().catch(function () {});
-      });
-      hls.on(window.Hls.Events.ERROR, function (_evt, data) {
-        if (data && data.fatal) {
-          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && data.details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
-            onError("Playlist HLS belum tersedia.");
-          } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-            hls.recoverMediaError();
-          } else {
-            onError("Koneksi HLS terputus.");
-          }
-        }
-      });
+      attachHls(url, video, onError);
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = url;
       video.addEventListener("loadedmetadata", function () {
         video.play().catch(function () {});
       }, { once: true });
       video.addEventListener("error", function () {
-        onError("Browser tidak bisa memutar HLS ini.");
+        onError("This browser cannot play this HLS stream.");
       }, { once: true });
     } else {
-      onError("Browser ini tidak mendukung HLS.");
+      loadHls().then(function () {
+        attachHls(url, video, onError);
+      }).catch(function () {
+        onError("This browser does not support HLS.");
+      });
     }
 
     video.addEventListener("playing", onPlaying, { once: true });
+  }
+
+  /* hls.js is loaded on first play, not with the page. */
+  var hlsLoader = null;
+  function loadHls() {
+    if (window.Hls && window.Hls.isSupported()) return Promise.resolve(window.Hls);
+    if (hlsLoader) return hlsLoader;
+    hlsLoader = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "/vendor/hls.min.js";
+      s.async = true;
+      s.onload = function () {
+        if (window.Hls && window.Hls.isSupported()) resolve(window.Hls);
+        else reject(new Error("hls.js unsupported"));
+      };
+      s.onerror = function () {
+        hlsLoader = null;
+        reject(new Error("hls.js failed to load"));
+      };
+      document.head.appendChild(s);
+    });
+    return hlsLoader;
+  }
+
+  function attachHls(url, video, onError) {
+    hls = new window.Hls({
+      liveSyncDurationCount: 2,
+      lowLatencyMode: config && config.hls_variant === "lowLatency",
+      enableWorker: true
+    });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+      video.play().catch(function () {});
+    });
+    hls.on(window.Hls.Events.ERROR, function (_evt, data) {
+      if (data && data.fatal) {
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && data.details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+          onError("Playlist HLS belum tersedia.");
+        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError();
+        } else {
+          onError("Koneksi HLS terputus.");
+        }
+      }
+    });
   }
 
   function refreshQualitySelect(stream) {
@@ -183,7 +218,7 @@
       dot.style.color = live ? "var(--live-text)" : "var(--faint)";
       btn.appendChild(dot);
       btn.appendChild(el("span", "mono", p.name));
-      btn.appendChild(el("span", "card-note", live ? (p.readerCount || 0) + " nonton" : "offline"));
+      btn.appendChild(el("span", "card-note", live ? (p.readerCount || 0) + " watching" : "offline"));
       btn.addEventListener("click", function () {
         current = p;
         currentQuality = "";
@@ -199,10 +234,12 @@
     els.liveCount.textContent = liveCount + " live";
 
     if (!originals.length) {
-      setOverlay("Belum ada stream", "Stream yang sedang live akan muncul di sini.", true);
+      setOverlay("No streams yet", "Streams appear here as soon as they go live.", true);
       els.playerInfo.textContent = "-";
     } else if (!current) {
-      var firstLive = originals.filter(isLive)[0] || originals[0];
+      var wanted = pickArg();
+      var pickedByUrl = wanted && originals.filter(function (p) { return p.name === wanted; })[0];
+      var firstLive = pickedByUrl || originals.filter(isLive)[0] || originals[0];
       current = firstLive;
       renderStreamList();
       refreshQualitySelect(firstLive);
@@ -219,7 +256,7 @@
       .then(function (data) {
         streams = (data && data.items) || [];
         hideBanner();
-        els.playerConn.textContent = "Terhubung";
+        els.playerConn.textContent = "Connected";
         var prevCurrentName = current ? current.name : null;
         if (prevCurrentName) {
           var found = streams.filter(function (p) { return p.name === prevCurrentName && !isRendition(p.name); })[0];
@@ -245,7 +282,7 @@
       })
       .catch(function (err) {
         els.playerConn.textContent = "Terputus";
-        showBanner("Gagal membaca daftar stream (" + err.message + "). Mencoba lagi...");
+        showBanner("Could not read the stream list (" + err.message + "). Retrying...");
       });
   }
 
@@ -331,9 +368,18 @@
       .then(function (cfg) { config = cfg; })
       .catch(function () { config = null; })
       .then(function () {
-        poll();
-        setInterval(poll, POLL_MS);
+        startPolling();
       });
+  }
+
+  function startPolling() {
+    poll();
+    setInterval(function () {
+      if (!document.hidden) poll();
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) poll();
+    });
   }
 
   if (document.readyState === "loading") {

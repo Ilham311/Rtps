@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rtps dashboard</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%239147ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230062ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
@@ -14,72 +14,77 @@
         <span class="brand-mark" aria-hidden="true">R</span>
         <div>
           <h1 class="brand-name">Rtps</h1>
-          <p class="brand-sub">Broadcast console</p>
+          <p class="brand-sub">Live streaming console</p>
         </div>
       </div>
       <div class="topbar-actions">
+        <nav class="nav" aria-label="Navigasi utama">
+          <a href="/" aria-current="page">Dashboard</a>
+          <a href="/config">Config</a>
+          <a href="/watch">Watch</a>
+        </nav>
         <span id="live-pill" class="pill" hidden>
           <span class="dot dot-live" aria-hidden="true"></span>
           <span id="live-count">0 live</span>
         </span>
         <span id="conn-pill" class="pill">
           <span class="dot" aria-hidden="true"></span>
-          <span id="conn-text">Menghubungkan</span>
+          <span id="conn-text">Connecting</span>
         </span>
-        <button id="refresh-btn" class="btn" type="button">Refresh</button>
-        <a class="btn" href="/watch">Buka watch</a>
+        <button id="refresh-btn" class="btn btn-icon" type="button" aria-label="Refresh">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
       </div>
     </header>
 
     <div id="banner" class="banner" role="status" hidden>
       <span id="banner-text"></span>
-      <button id="banner-retry" class="btn" type="button">Coba lagi</button>
+      <button id="banner-retry" class="btn" type="button">Retry</button>
     </div>
 
-    <div id="loading" class="grid" aria-hidden="true">
-      <div class="col">
-        <section class="card">
-          <div class="skeleton skeleton-block"></div>
-          <div class="card-body">
-            <div class="skeleton skeleton-line w40"></div>
-            <div class="skeleton skeleton-line w60"></div>
-          </div>
-        </section>
-        <section class="card">
-          <div class="card-body">
-            <div class="skeleton skeleton-line"></div>
-            <div class="skeleton skeleton-line"></div>
-            <div class="skeleton skeleton-line w60"></div>
-          </div>
-        </section>
+    <section class="hero" aria-label="Stream stats">
+      <div class="hero-stat">
+        <p class="hero-label">Status</p>
+        <p id="stat-status" class="hero-value">Offline</p>
       </div>
-      <div class="col">
-        <section class="card">
-          <div class="card-body">
-            <div class="skeleton skeleton-line w60"></div>
-            <div class="skeleton skeleton-line w40"></div>
-            <div class="skeleton skeleton-line"></div>
-          </div>
-        </section>
+      <div class="hero-stat">
+        <p class="hero-label">Bandwidth</p>
+        <p id="stat-bandwidth" class="hero-value">0 <small>kbps</small></p>
       </div>
-    </div>
+      <div class="hero-stat">
+        <p class="hero-label">Viewers</p>
+        <p id="stat-viewers" class="hero-value">0</p>
+      </div>
+      <div class="hero-stat">
+        <p class="hero-label">Resolution</p>
+        <p id="stat-resolution" class="hero-value">&mdash;</p>
+      </div>
+      <div class="hero-stat">
+        <p class="hero-label">Video codec</p>
+        <p id="stat-video" class="hero-value">&mdash;</p>
+      </div>
+      <div class="hero-stat">
+        <p class="hero-label">Audio codec</p>
+        <p id="stat-audio" class="hero-value">&mdash;</p>
+      </div>
+    </section>
 
-    <main id="app" class="grid" hidden>
-      <div class="col">
+    <div class="workbench">
+      <div class="main-col">
         <section class="card" aria-labelledby="preview-title">
           <div class="card-head">
-            <h2 id="preview-title" class="card-title">Preview</h2>
+            <h2 id="preview-title" class="card-title">Preview player</h2>
             <span id="preview-state" class="state state-idle">idle</span>
           </div>
           <div id="preview-frame" class="preview-frame">
             <video id="preview-video" muted playsinline></video>
             <span id="tally" class="tally tally-idle">Off air</span>
             <div id="preview-empty" class="preview-empty" hidden>
-              <p>Belum ada stream yang dipilih.</p>
+              <p>Send a stream to see it live here.</p>
             </div>
           </div>
           <div class="preview-foot">
-            <span id="preview-name" class="preview-name mono">-</span>
+            <span id="preview-name" class="preview-name mono">&mdash;</span>
             <span id="preview-eq" class="equalizer" hidden aria-hidden="true">
               <span></span><span></span><span></span><span></span><span></span>
             </span>
@@ -88,48 +93,61 @@
 
         <section class="card" aria-labelledby="streams-title">
           <div class="card-head">
-            <h2 id="streams-title" class="card-title">Live streams</h2>
-            <span id="streams-count" class="card-note">0 stream</span>
+            <h2 id="streams-title" class="card-title">Streams</h2>
+            <span id="streams-count" class="card-note">0 streams</span>
           </div>
           <div id="streams-body"></div>
         </section>
 
         <section class="card" aria-labelledby="conns-title">
           <div class="card-head">
-            <h2 id="conns-title" class="card-title">Koneksi RTMP</h2>
-            <span id="conns-count" class="card-note">0 koneksi</span>
+            <h2 id="conns-title" class="card-title">Connections</h2>
+            <span id="conns-count" class="card-note">0 active</span>
           </div>
           <div id="conns-body"></div>
         </section>
       </div>
 
-      <div class="col">
+      <aside class="side-col">
         <section class="card" aria-labelledby="onair-title">
-          <div class="card-head">
-            <h2 id="onair-title" class="card-title">Now on air</h2>
+          <div class="panel-head-line" style="padding: var(--space-3) var(--space-4) 0">
+            <h2 id="onair-title" class="card-title">Stream health</h2>
             <span id="onair-state" class="state state-idle">idle</span>
           </div>
-          <div id="onair-body" class="card-body"></div>
+          <div id="onair-body" class="card-body" style="padding-top:0"></div>
         </section>
 
-        <section class="card" aria-labelledby="publish-title">
+        <section class="card" aria-labelledby="source-title">
           <div class="card-head">
-            <h2 id="publish-title" class="card-title">Publish</h2>
+            <h2 id="source-title" class="card-title">Source setup</h2>
           </div>
-          <div id="publish-body" class="card-body"></div>
+          <div class="tabs" role="tablist" aria-label="Source protocol">
+            <button class="tab" id="tab-rtmp" role="tab" aria-selected="true" aria-controls="source-body" data-proto="rtmp">RTMP</button>
+            <button class="tab" id="tab-rtmps" role="tab" aria-selected="false" aria-controls="source-body" data-proto="rtmps">RTMPS</button>
+            <button class="tab" id="tab-hls" role="tab" aria-selected="false" aria-controls="source-body" data-proto="hls">HLS</button>
+            <button class="tab" id="tab-player" role="tab" aria-selected="false" aria-controls="source-body" data-proto="player">Player</button>
+          </div>
+          <div id="source-body" class="card-body"></div>
+        </section>
+
+        <section class="card" aria-labelledby="playback-title">
+          <div class="card-head">
+            <h2 id="playback-title" class="card-title">Playback</h2>
+          </div>
+          <div id="playback-body" class="card-body"></div>
         </section>
 
         <section class="card" aria-labelledby="settings-title">
           <div class="card-head">
-            <h2 id="settings-title" class="card-title">Server</h2>
+            <h2 id="settings-title" class="card-title">Server settings</h2>
+            <a class="card-note" href="/config">Edit config</a>
           </div>
           <div id="settings-body" class="card-body"></div>
         </section>
-      </div>
-    </main>
+      </aside>
+    </div>
   </div>
 
-  <script src="/vendor/hls.min.js"></script>
-  <script src="/assets/dashboard.js"></script>
+  <script src="/assets/dashboard.js" defer></script>
 </body>
 </html>

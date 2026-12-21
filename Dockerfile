@@ -6,6 +6,7 @@ ARG MEDIAMTX_VERSION=1.22.1
 RUN apk add --no-cache \
         nginx \
         nginx-mod-stream \
+        nginx-mod-http-js \
         ffmpeg \
         openssl \
         ca-certificates

@@ -18,6 +18,10 @@ fi
 
 TRANSCODE_ENABLE="1"
 TRANSCODE_PROFILES="720p:1280:720:2500,480p:854:480:1000,360p:640:360:600"
+TRANSCODE_PRESET="veryfast"
+TRANSCODE_TUNE="zerolatency"
+TRANSCODE_AUDIO_KBPS="128"
+TRANSCODE_GOP="60"
 STREAM_KEY=""
 
 if [ -f "$CONF_FILE" ]; then
@@ -34,6 +38,10 @@ if [ -f "$CONF_FILE" ]; then
         case "$key" in
             TRANSCODE_ENABLE) TRANSCODE_ENABLE="$val" ;;
             TRANSCODE_PROFILES) TRANSCODE_PROFILES="$val" ;;
+            TRANSCODE_PRESET) TRANSCODE_PRESET="$val" ;;
+            TRANSCODE_TUNE) TRANSCODE_TUNE="$val" ;;
+            TRANSCODE_AUDIO_KBPS) TRANSCODE_AUDIO_KBPS="$val" ;;
+            TRANSCODE_GOP) TRANSCODE_GOP="$val" ;;
             STREAM_KEY) STREAM_KEY="$val" ;;
         esac
     done < "$CONF_FILE"
@@ -41,6 +49,11 @@ fi
 
 [ "$TRANSCODE_ENABLE" = "1" ] || exit 0
 [ -n "$TRANSCODE_PROFILES" ] || exit 0
+
+case "$TRANSCODE_PRESET" in ultrafast|superfast|veryfast|faster|fast|medium|slow|slower|veryslow) ;; *) TRANSCODE_PRESET="veryfast" ;; esac
+case "$TRANSCODE_TUNE" in zerolatency|film|animation|grain|stillimage|fastdecode|none) ;; *) TRANSCODE_TUNE="zerolatency" ;; esac
+printf '%s' "$TRANSCODE_AUDIO_KBPS" | grep -Eq '^[0-9]{2,4}$' || TRANSCODE_AUDIO_KBPS=128
+printf '%s' "$TRANSCODE_GOP" | grep -Eq '^[0-9]{1,4}$' || TRANSCODE_GOP=60
 
 FFMPEG="${RTPS_FFMPEG_BIN:-ffmpeg}"
 MEDIAMTX_BIN="${RTPS_MEDIAMTX_BIN:-/usr/local/bin/mediamtx}"
@@ -95,10 +108,10 @@ i=0
 while read -r name w h kbps; do
     set -- "$@" \
         -map "[v$i]" -map 0:a? \
-        -c:v libx264 -preset veryfast -tune zerolatency -profile:v main \
+        -c:v libx264 -preset "$TRANSCODE_PRESET" -tune "$TRANSCODE_TUNE" -profile:v main \
         -pix_fmt yuv420p -b:v "${kbps}k" -maxrate "${kbps}k" -bufsize "$((kbps * 2))k" \
-        -g 60 -keyint_min 60 -sc_threshold 0 \
-        -c:a aac -b:a 128k -ar 44100 -ac 2 \
+        -g "$TRANSCODE_GOP" -keyint_min "$TRANSCODE_GOP" -sc_threshold 0 \
+        -c:a aac -b:a "${TRANSCODE_AUDIO_KBPS}k" -ar 44100 -ac 2 \
         -f flv "rtmp://127.0.0.1:${RTMP_INTERNAL_PORT}/${PATH_IN}_${name}${AUTH_QS}"
     i=$((i + 1))
 done < "$tmp"

@@ -21,6 +21,7 @@ RTMP_INTERNAL_PORT="${RTPS_RTMP_INTERNAL_PORT:-19350}"
 RTMPS_INTERNAL_PORT="${RTPS_RTMPS_INTERNAL_PORT:-19351}"
 HLS_INTERNAL_PORT="${RTPS_HLS_INTERNAL_PORT:-8888}"
 API_INTERNAL_PORT="${RTPS_API_INTERNAL_PORT:-9997}"
+METRICS_INTERNAL_PORT="${RTPS_METRICS_INTERNAL_PORT:-9998}"
 MEDIAMTX_BIN_PATH="${RTPS_MEDIAMTX_BIN:-/usr/local/bin/mediamtx}"
 TRANSCODE_CMD="${RTPS_TRANSCODE_CMD:-/usr/local/bin/transcode.sh}"
 
@@ -38,19 +39,59 @@ fi
 if [ ! -f "$CONF_FILE" ]; then
     mkdir -p "$(dirname "$CONF_FILE")" 2>/dev/null || die "tidak bisa membuat direktori config untuk $CONF_FILE"
     cat > "$CONF_FILE" <<'EOF'
-# Rtps configuration. Restart the service after editing.
-# RTMP_PORT kosong berarti ikut RAILWAY_TCP_APPLICATION_PORT, lalu 1935.
-RTMP_PORT=
+# Rtps configuration. The dashboard can edit this file under /config.
+# RTMP_PORT empty means RAILWAY_TCP_APPLICATION_PORT, then 1935.
+
+# --- general ---------------------------------------------------------------
 APP=live
-TRANSCODE_ENABLE=1
-TRANSCODE_PROFILES=720p:1280:720:2500,480p:854:480:1000,360p:640:360:600
-RTMPS_ENABLE=1
-RTMPS_CERT_DAYS=3650
+RTMP_PORT=
 HLS_VARIANT=lowLatency
+PUBLIC_RTMP_URL=
+
+# --- security --------------------------------------------------------------
 STREAM_KEY=
 DASHBOARD_USER=
 DASHBOARD_PASS=
-PUBLIC_RTMP_URL=
+
+# --- TLS -------------------------------------------------------------------
+RTMPS_ENABLE=1
+RTMPS_CERT_DAYS=3650
+
+# --- transcode key=value;... -----------------------------------------------
+TRANSCODE_ENABLE=1
+TRANSCODE_PROFILES=720p:1280:720:2500,480p:854:480:1000,360p:640:360:600
+TRANSCODE_PRESET=veryfast
+TRANSCODE_TUNE=zerolatency
+TRANSCODE_AUDIO_KBPS=128
+TRANSCODE_GOP=60
+
+# --- recording -------------------------------------------------------------
+RECORD_ENABLE=0
+RECORD_FORMAT=fmp4
+RECORD_SEGMENT=1h
+RECORD_DELETE_AFTER=
+RECORD_PATH=/tmp/recordings
+
+# --- HLS / read ------------------------------------------------------------
+HLS_SEGMENT_DURATION=1s
+HLS_SEGMENT_COUNT=7
+HLS_ALWAYS_REMUX=1
+PATH_MAX_READERS=0
+READ_TIMEOUT=10s
+WRITE_QUEUE_SIZE=512
+
+# --- relay hooks ------------------------------------------------------------
+# Each hook is a command string. MediaMTX runs it with these variables set:
+# MTX_PATH, MTX_QUERY, MTX_SOURCE_TYPE, MTX_SOURCE_ID. Example:
+# HOOK_ONLINE=curl -s "http://example.com/hook?event=online&path=$MTX_PATH"
+HOOK_ONLINE=
+HOOK_UNAVAILABLE=
+HOOK_READ=
+HOOK_UNREAD=
+
+# --- network hardening -----------------------------------------------------
+HLS_ALLOW_ORIGINS=*
+METRICS_ENABLE=1
 EOF
     echo "rtps: template config ditulis ke $CONF_FILE" >&2
 fi
@@ -60,9 +101,30 @@ CFG_RTMP_PORT=""
 APP="live"
 TRANSCODE_ENABLE="1"
 TRANSCODE_PROFILES="720p:1280:720:2500,480p:854:480:1000,360p:640:360:600"
+TRANSCODE_PRESET="veryfast"
+TRANSCODE_TUNE="zerolatency"
+TRANSCODE_AUDIO_KBPS="128"
+TRANSCODE_GOP="60"
 RTMPS_ENABLE="1"
 RTMPS_CERT_DAYS="3650"
 HLS_VARIANT="lowLatency"
+HLS_SEGMENT_DURATION="1s"
+HLS_SEGMENT_COUNT="7"
+HLS_ALWAYS_REMUX="1"
+HLS_ALLOW_ORIGINS="*"
+RECORD_ENABLE="0"
+RECORD_FORMAT="fmp4"
+RECORD_SEGMENT="1h"
+RECORD_DELETE_AFTER=""
+RECORD_PATH="/tmp/recordings"
+PATH_MAX_READERS="0"
+READ_TIMEOUT="10s"
+WRITE_QUEUE_SIZE="512"
+HOOK_ONLINE=""
+HOOK_UNAVAILABLE=""
+HOOK_READ=""
+HOOK_UNREAD=""
+METRICS_ENABLE="1"
 STREAM_KEY=""
 DASHBOARD_USER=""
 DASHBOARD_PASS=""
@@ -71,7 +133,25 @@ PUBLIC_RTMP_URL=""
 is_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 is_flag() { [ "$1" = "0" ] || [ "$1" = "1" ]; }
 is_name() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_-]{1,32}$'; }
-
+is_dur() {
+    # "<N>s", "<N>m", "<N>h" or "<N>ms". Empty is allowed when the caller
+    # accepts it. dash and Android sh mishandle bracket patterns that end in
+    # a unit letter, so strip the suffix with case-sensitive expansions.
+    case "$1" in
+        '') return 0 ;;
+    esac
+    case "$1" in
+        *ms) num=${1%ms} ;;
+        *s) num=${1%s} ;;
+        *m) num=${1%m} ;;
+        *h) num=${1%h} ;;
+        *) return 1 ;;
+    esac
+    case "$num" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "${#num}" -le 6 ]
+}
 while IFS= read -r line || [ -n "$line" ]; do
     line=$(printf '%s' "$line" | sed 's/\r$//; s/^[[:space:]]*//; s/[[:space:]]*$//')
     case "$line" in ''|\#*) continue ;; esac
@@ -87,9 +167,30 @@ while IFS= read -r line || [ -n "$line" ]; do
         APP) APP="$val" ;;
         TRANSCODE_ENABLE) TRANSCODE_ENABLE="$val" ;;
         TRANSCODE_PROFILES) TRANSCODE_PROFILES="$val" ;;
+        TRANSCODE_PRESET) TRANSCODE_PRESET="$val" ;;
+        TRANSCODE_TUNE) TRANSCODE_TUNE="$val" ;;
+        TRANSCODE_AUDIO_KBPS) TRANSCODE_AUDIO_KBPS="$val" ;;
+        TRANSCODE_GOP) TRANSCODE_GOP="$val" ;;
         RTMPS_ENABLE) RTMPS_ENABLE="$val" ;;
         RTMPS_CERT_DAYS) RTMPS_CERT_DAYS="$val" ;;
         HLS_VARIANT) HLS_VARIANT="$val" ;;
+        HLS_SEGMENT_DURATION) HLS_SEGMENT_DURATION="$val" ;;
+        HLS_SEGMENT_COUNT) HLS_SEGMENT_COUNT="$val" ;;
+        HLS_ALWAYS_REMUX) HLS_ALWAYS_REMUX="$val" ;;
+        HLS_ALLOW_ORIGINS) HLS_ALLOW_ORIGINS="$val" ;;
+        RECORD_ENABLE) RECORD_ENABLE="$val" ;;
+        RECORD_FORMAT) RECORD_FORMAT="$val" ;;
+        RECORD_SEGMENT) RECORD_SEGMENT="$val" ;;
+        RECORD_DELETE_AFTER) RECORD_DELETE_AFTER="$val" ;;
+        RECORD_PATH) RECORD_PATH="$val" ;;
+        PATH_MAX_READERS) PATH_MAX_READERS="$val" ;;
+        READ_TIMEOUT) READ_TIMEOUT="$val" ;;
+        WRITE_QUEUE_SIZE) WRITE_QUEUE_SIZE="$val" ;;
+        HOOK_ONLINE) HOOK_ONLINE="$val" ;;
+        HOOK_UNAVAILABLE) HOOK_UNAVAILABLE="$val" ;;
+        HOOK_READ) HOOK_READ="$val" ;;
+        HOOK_UNREAD) HOOK_UNREAD="$val" ;;
+        METRICS_ENABLE) METRICS_ENABLE="$val" ;;
         STREAM_KEY) STREAM_KEY="$val" ;;
         DASHBOARD_USER) DASHBOARD_USER="$val" ;;
         DASHBOARD_PASS) DASHBOARD_PASS="$val" ;;
@@ -103,8 +204,21 @@ done < "$CONF_FILE"
 is_name "$APP" || die "APP tidak valid: $APP"
 is_flag "$TRANSCODE_ENABLE" || die "TRANSCODE_ENABLE harus 0 atau 1"
 is_flag "$RTMPS_ENABLE" || die "RTMPS_ENABLE harus 0 atau 1"
+is_flag "$HLS_ALWAYS_REMUX" || die "HLS_ALWAYS_REMUX harus 0 atau 1"
+is_flag "$RECORD_ENABLE" || die "RECORD_ENABLE harus 0 atau 1"
+is_flag "$METRICS_ENABLE" || die "METRICS_ENABLE harus 0 atau 1"
 printf '%s' "$RTMPS_CERT_DAYS" | grep -Eq '^[0-9]{1,5}$' || die "RTMPS_CERT_DAYS tidak valid"
 case "$HLS_VARIANT" in mpegts|fmp4|lowLatency) ;; *) die "HLS_VARIANT harus mpegts, fmp4, atau lowLatency" ;; esac
+is_dur "$HLS_SEGMENT_DURATION" || die "HLS_SEGMENT_DURATION tidak valid (contoh 1s)"
+printf '%s' "$HLS_SEGMENT_COUNT" | grep -Eq '^[0-9]{1,3}$' || die "HLS_SEGMENT_COUNT tidak valid"
+printf '%s' "$PATH_MAX_READERS" | grep -Eq '^[0-9]{1,6}$' || die "PATH_MAX_READERS tidak valid"
+is_dur "$READ_TIMEOUT" || die "READ_TIMEOUT tidak valid (contoh 10s)"
+printf '%s' "$WRITE_QUEUE_SIZE" | grep -Eq '^[0-9]{1,6}$' || die "WRITE_QUEUE_SIZE tidak valid"
+case "$RECORD_FORMAT" in fmp4|mpegts) ;; *) die "RECORD_FORMAT harus fmp4 atau mpegts" ;; esac
+is_dur "$RECORD_SEGMENT" || die "RECORD_SEGMENT tidak valid (contoh 1h)"
+is_dur "$RECORD_DELETE_AFTER" || die "RECORD_DELETE_AFTER tidak valid (0s untuk menonaktifkan, kosongkan untuk tidak menghapus)"
+case "$RECORD_PATH" in /*) ;; *) die "RECORD_PATH harus path absolut" ;; esac
+printf '%s' "$HLS_ALLOW_ORIGINS" | grep -Eq '^(\*|[A-Za-z0-9*._:/-]+(,[A-Za-z0-9*._:/-]+)*)$' || die "HLS_ALLOW_ORIGINS tidak valid"
 if [ -n "$STREAM_KEY" ]; then
     printf '%s' "$STREAM_KEY" | grep -Eq '^[A-Za-z0-9_-]{4,64}$' || die "STREAM_KEY harus 4-64 karakter [A-Za-z0-9_-]"
 fi
@@ -116,8 +230,12 @@ fi
 if [ -n "$PUBLIC_RTMP_URL" ]; then
     printf '%s' "$PUBLIC_RTMP_URL" | grep -Eq '^(rtmps?)://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$' || die "PUBLIC_RTMP_URL tidak valid"
 fi
+case "$TRANSCODE_PRESET" in ultrafast|superfast|veryfast|faster|fast|medium|slow|slower|veryslow) ;; *) die "TRANSCODE_PRESET tidak valid" ;; esac
+case "$TRANSCODE_TUNE" in zerolatency|film|animation|grain|stillimage|fastdecode|none) ;; *) die "TRANSCODE_TUNE tidak valid" ;; esac
+printf '%s' "$TRANSCODE_AUDIO_KBPS" | grep -Eq '^[0-9]{2,4}$' || die "TRANSCODE_AUDIO_KBPS tidak valid"
+printf '%s' "$TRANSCODE_GOP" | grep -Eq '^[0-9]{1,4}$' || die "TRANSCODE_GOP tidak valid"
 if [ "$TRANSCODE_ENABLE" = "1" ]; then
-    printf '%s' "$TRANSCODE_PROFILES" | grep -Eq '^[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}(,[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}){0,3}$' \
+    printf '%s' "$TRANSCODE_PROFILES" | grep -Eq '^[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}(,[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}){0,4}$' \
         || die "TRANSCODE_PROFILES tidak valid (contoh: 720p:1280:720:2500,360p:640:360:600)"
 fi
 
@@ -196,6 +314,19 @@ if [ "$RTMPS_ENABLE" = "1" ]; then
 fi
 
 # --- MediaMTX config -------------------------------------------------------
+# yaml_value prints a double-quoted YAML scalar, safe against quotes and
+# backslashes in user-provided hook strings.
+yaml_value() {
+    escaped=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    printf '"%s"' "$escaped"
+}
+hook_line() {
+    # $1 yaml key, $2 hook command. MediaMTX takes one command string per hook.
+    [ -n "$2" ] || return 0
+    cmd=$2
+    printf '  %s: %s\n' "$1" "$(yaml_value "$cmd")"
+}
+
 mkdir -p "$(dirname "$MEDIAMTX_CONF")"
 {
     cat <<'EOF'
@@ -203,7 +334,14 @@ logLevel: info
 logDestinations: [stdout]
 api: true
 apiAddress: 127.0.0.1:__API_PORT__
-metrics: false
+logStructured: false
+EOF
+    if [ "$METRICS_ENABLE" = "1" ]; then
+        printf 'metrics: true\nmetricsAddress: 127.0.0.1:__METRICS_PORT__\n'
+    else
+        printf 'metrics: false\n'
+    fi
+    cat <<'EOF'
 pprof: false
 playback: false
 rtsp: false
@@ -211,18 +349,27 @@ rtmp: true
 rtmpAddress: 127.0.0.1:__RTMP_IN__
 hls: true
 hlsAddress: 127.0.0.1:__HLS_PORT__
-hlsAlwaysRemux: true
 hlsMuxerCloseAfter: 60s
 webrtc: false
 srt: false
 moq: false
 EOF
+    printf 'readTimeout: %s\n' "$READ_TIMEOUT"
+    printf 'writeQueueSize: %s\n' "$WRITE_QUEUE_SIZE"
     if [ "$RTMPS_ENABLE" = "1" ]; then
         printf 'rtmpEncryption: "optional"\n'
     else
         printf 'rtmpEncryption: "no"\n'
     fi
     printf 'hlsVariant: %s\n' "$HLS_VARIANT"
+    printf 'hlsSegmentDuration: %s\n' "$HLS_SEGMENT_DURATION"
+    printf 'hlsSegmentCount: %s\n' "$HLS_SEGMENT_COUNT"
+    if [ "$HLS_ALWAYS_REMUX" = "1" ]; then
+        printf 'hlsAlwaysRemux: true\n'
+    else
+        printf 'hlsAlwaysRemux: false\n'
+    fi
+    printf 'hlsAllowOrigins: [%s]\n' "$(printf '%s' "$HLS_ALLOW_ORIGINS" | sed 's/\([^,]*\)/"\1"/g')"
     if [ "$RTMPS_ENABLE" = "1" ]; then
         printf 'rtmpsAddress: 127.0.0.1:%s\n' "$RTMPS_INTERNAL_PORT"
         printf 'rtmpServerKey: %s\n' "$CERT_DIR/rtmps.key"
@@ -241,17 +388,40 @@ EOF
     else
         printf '  - user: any\n    pass:\n    permissions:\n      - action: read\n      - action: playback\n'
     fi
-    printf '  - user: any\n    pass:\n    ips: ["127.0.0.1", "::1"]\n    permissions:\n      - action: api\n'
+    if [ "$METRICS_ENABLE" = "1" ]; then
+        printf '  - user: any\n    pass:\n    ips: ["127.0.0.1", "::1"]\n    permissions:\n      - action: api\n      - action: metrics\n'
+    else
+        printf '  - user: any\n    pass:\n    ips: ["127.0.0.1", "::1"]\n    permissions:\n      - action: api\n'
+    fi
     cat <<'EOF'
 pathDefaults:
   source: publisher
-  record: false
+EOF
+    if [ "$RECORD_ENABLE" = "1" ]; then
+        printf '  record: true\n'
+        printf '  recordFormat: %s\n' "$RECORD_FORMAT"
+        printf '  recordPath: %s\n' "$RECORD_PATH/%path/%Y-%m-%d_%H-%M-%S-%f_%z"
+        printf '  recordSegmentDuration: %s\n' "$RECORD_SEGMENT"
+        printf '  recordDeleteAfter: %s\n' "$RECORD_DELETE_AFTER"
+    else
+        printf '  record: false\n'
+    fi
+    printf '  maxReaders: %s\n' "$PATH_MAX_READERS"
+    hook_line runOnOnline "$HOOK_ONLINE"
+    hook_line runOnOffline "$HOOK_UNAVAILABLE"
+    hook_line runOnRead "$HOOK_READ"
+    hook_line runOnUnread "$HOOK_UNREAD"
+    cat <<'EOF'
 paths:
 EOF
     printf '  "~^%s/([A-Za-z0-9-]+)$":\n' "$APP"
-    printf '    runOnAvailable: %s $MTX_PATH\n' "$TRANSCODE_CMD"
+    if [ "$TRANSCODE_ENABLE" = "1" ]; then
+        printf '    runOnAvailable: %s $MTX_PATH\n' "$TRANSCODE_CMD"
+    else
+        printf '    runOnAvailable:\n'
+    fi
     printf '  all_others:\n'
-} | sed "s/__API_PORT__/$API_INTERNAL_PORT/; s/__RTMP_IN__/$RTMP_INTERNAL_PORT/; s/__HLS_PORT__/$HLS_INTERNAL_PORT/" > "$MEDIAMTX_CONF"
+} | sed "s/__API_PORT__/$API_INTERNAL_PORT/; s/__RTMP_IN__/$RTMP_INTERNAL_PORT/; s/__HLS_PORT__/$HLS_INTERNAL_PORT/; s/__METRICS_PORT__/$METRICS_INTERNAL_PORT/" > "$MEDIAMTX_CONF"
 
 # --- nginx config ----------------------------------------------------------
 mkdir -p "$(dirname "$NGINX_CONF")" "$NGINX_HTML"
@@ -294,6 +464,7 @@ stream_block=$(printf '%s\n' "$stream_block" | sed "s/__RTMP_PORT__/$RTMP_PORT/;
 {
     cat <<'EOF'
 load_module /usr/lib/nginx/modules/ngx_stream_module.so;
+load_module /usr/lib/nginx/modules/ngx_http_js_module.so;
 worker_processes 1;
 error_log /dev/stderr notice;
 pid /tmp/nginx.pid;
@@ -306,6 +477,7 @@ EOF
 http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
+    js_import rtps from __HTML__/rtps-config.js;
     access_log /dev/stdout;
     server_tokens off;
     client_body_temp_path /tmp/client_temp;
@@ -328,6 +500,19 @@ http {
 
         location = /watch {
             try_files /watch.html =404;
+        }
+
+        location = /config {
+            __AUTH__
+            try_files /config.html =404;
+        }
+
+
+        location = /api/rtps/config {
+            __AUTH__
+            limit_except GET PUT { deny all; }
+            set $rtps_conf_file __CONF_FILE__;
+            js_content rtps.handler;
         }
 
         location /assets/ {
@@ -366,7 +551,25 @@ http {
             add_header Cache-Control "no-store" always;
         }
 
+        location = /metrics {
+            limit_except GET { deny all; }
+            __AUTH__
+            proxy_pass http://127.0.0.1:__METRICS_PORT__/metrics;
+            proxy_set_header Host $host;
+            add_header Cache-Control "no-store" always;
+        }
+
+        location /assets/schemas/ {
+            add_header Cache-Control "no-cache";
+            try_files $uri =404;
+        }
+
         location = /config.json {
+            __AUTH__
+            add_header Cache-Control "no-store" always;
+        }
+
+        location = /domain.json {
             __AUTH__
             add_header Cache-Control "no-store" always;
         }
@@ -378,7 +581,7 @@ http {
     }
 }
 EOF
-} | sed "s|__PORT__|$PORT|; s|__HTML__|$NGINX_HTML|; s|__AUTH__|$auth_lines|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|" > "$NGINX_CONF"
+} | sed "s|__PORT__|$PORT|; s|__HTML__|$NGINX_HTML|; s|__AUTH__|$auth_lines|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$CONF_FILE|" > "$NGINX_CONF"
 
 # --- runtime config for the dashboard --------------------------------------
 if [ "$TRANSCODE_ENABLE" = "1" ]; then
@@ -395,20 +598,40 @@ transcode_enabled=false
 [ "$TRANSCODE_ENABLE" = "1" ] && transcode_enabled=true
 auth_enabled=false
 [ "$AUTH_ENABLED" = "1" ] && auth_enabled=true
+recording_enabled=false
+[ "$RECORD_ENABLE" = "1" ] && recording_enabled=true
+metrics_enabled=false
+[ "$METRICS_ENABLE" = "1" ] && metrics_enabled=true
+config_editable=false
+# The dashboard edits the file through this API only when the directory is writable.
+if [ -w "$(dirname "$CONF_FILE")" ] && [ -w "$CONF_FILE" ]; then
+    config_editable=true
+fi
 
+# config.json is runtime data: rewrite it and make it readable by the nginx
+# worker even when the directory was replaced between restarts.
 cat > "$NGINX_HTML/config.json" <<EOF
 {
   "app": "$APP",
   "rtmp_url": "$rtmp_url",
   "rtmps_url": "$rtmps_url",
+  "rtmp_port": $RTMP_PORT,
   "rtmps_enabled": $rtmps_enabled,
   "transcode_enabled": $transcode_enabled,
   "profiles": $profiles_json,
   "hls_variant": "$HLS_VARIANT",
   "auth_enabled": $auth_enabled,
-  "stream_key_required": $sk_required
+  "stream_key_required": $sk_required,
+  "recording_enabled": $recording_enabled,
+  "metrics_enabled": $metrics_enabled,
+  "config_editable": $config_editable,
+  "config_path": "$(printf '%s' "$CONF_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 EOF
+
+# Same document for the dashboard's config editor (no secrets in either).
+cp "$NGINX_HTML/config.json" "$NGINX_HTML/domain.json"
+chmod 644 "$NGINX_HTML/config.json" "$NGINX_HTML/domain.json" 2>/dev/null || true
 
 echo "rtps: config=$CONF_FILE app=$APP http=$PORT rtmp=$RTMP_PORT rtmps=$RTMPS_ENABLE hls=$HLS_VARIANT transcode=$TRANSCODE_ENABLE auth=$AUTH_ENABLED stream_key=$sk_required" >&2
 
