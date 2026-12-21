@@ -843,12 +843,10 @@ http {
         }
 
         location = /config.json {
-            __AUTH__
             add_header Cache-Control "no-store" always;
         }
 
         location = /domain.json {
-            __AUTH__
             add_header Cache-Control "no-store" always;
         }
 
