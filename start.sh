@@ -717,7 +717,7 @@ http {
             rewrite ^/_rtps_hls/(.*)$ /$1 break;
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
-            proxy_set_header Host 127.0.0.1:__HLS_PORT__;
+            proxy_set_header Host $http_host;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
@@ -733,7 +733,7 @@ http {
             rewrite ^/_preview_hls/(.*)$ /$1 break;
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
-            proxy_set_header Host 127.0.0.1:__HLS_PORT__;
+            proxy_set_header Host $http_host;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
