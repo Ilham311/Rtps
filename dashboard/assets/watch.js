@@ -626,7 +626,10 @@
       if (!document.hidden) poll();
     }, POLL_MS);
     setInterval(function () {
-      if (!document.hidden) lockToLive(false);
+      if (!document.hidden) {
+        lockToLive(false);
+        updateUnmute();
+      }
     }, 500);
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) {
