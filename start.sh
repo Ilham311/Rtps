@@ -49,6 +49,9 @@ HLS_VARIANT=lowLatency
 PUBLIC_RTMP_URL=
 
 # --- security --------------------------------------------------------------
+# Leave blank to generate a random stream key, dashboard user and password on
+# first boot. Set to 0 to keep publishing and the dashboard open.
+AUTO_SECRETS=1
 STREAM_KEY=
 DASHBOARD_USER=
 DASHBOARD_PASS=
@@ -140,6 +143,7 @@ STREAM_KEY=""
 DASHBOARD_USER=""
 DASHBOARD_PASS=""
 PUBLIC_RTMP_URL=""
+AUTO_SECRETS="1"
 
 is_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 is_flag() { [ "$1" = "0" ] || [ "$1" = "1" ]; }
@@ -209,9 +213,50 @@ while IFS= read -r line || [ -n "$line" ]; do
         DASHBOARD_USER) DASHBOARD_USER="$val" ;;
         DASHBOARD_PASS) DASHBOARD_PASS="$val" ;;
         PUBLIC_RTMP_URL) PUBLIC_RTMP_URL="$val" ;;
+        AUTO_SECRETS) AUTO_SECRETS="$val" ;;
         *) die "key config tidak dikenal: $key" ;;
     esac
 done < "$CONF_FILE"
+
+# --- auto secrets ----------------------------------------------------------
+# On first boot generate a random stream key, dashboard user and password so
+# the deploy is safe without editing the config by hand. Values already set
+# in the file are never changed. Disable with AUTO_SECRETS=0.
+is_flag "$AUTO_SECRETS" || die "AUTO_SECRETS harus 0 atau 1"
+conf_set() {
+    key="$1"
+    val="$2"
+    tmp="$CONF_FILE.tmp"
+    if grep -q "^$key=" "$CONF_FILE"; then
+        awk -v k="$key" -v v="$val" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$CONF_FILE" > "$tmp"
+    else
+        cp "$CONF_FILE" "$tmp"
+        printf '%s=%s\n' "$key" "$val" >> "$tmp"
+    fi
+    mv "$tmp" "$CONF_FILE"
+}
+rand_secret() {
+    n="$1"
+    openssl rand -base64 64 | tr -dc 'A-Za-z0-9_-' | cut -c1-"$n"
+}
+if [ "$AUTO_SECRETS" = "1" ]; then
+    generated=""
+    if [ -z "$STREAM_KEY" ]; then
+        STREAM_KEY=$(rand_secret 32)
+        conf_set STREAM_KEY "$STREAM_KEY"
+        generated="$generated stream_key=$STREAM_KEY"
+    fi
+    if [ -z "$DASHBOARD_USER" ] && [ -z "$DASHBOARD_PASS" ]; then
+        DASHBOARD_USER="admin"
+        DASHBOARD_PASS=$(rand_secret 24)
+        conf_set DASHBOARD_USER "$DASHBOARD_USER"
+        conf_set DASHBOARD_PASS "$DASHBOARD_PASS"
+        generated="$generated dashboard_user=$DASHBOARD_USER dashboard_pass=$DASHBOARD_PASS"
+    fi
+    if [ -n "$generated" ]; then
+        echo "rtps: secret dibuat (disimpan di $CONF_FILE):$generated" >&2
+    fi
+fi
 
 # --- validate --------------------------------------------------------------
 [ -z "$CFG_RTMP_PORT" ] || is_port "$CFG_RTMP_PORT" || die "RTMP_PORT tidak valid: $CFG_RTMP_PORT"
@@ -330,13 +375,25 @@ if [ "$RTMPS_ENABLE" != "1" ]; then
 fi
 
 # --- auth ------------------------------------------------------------------
+# nginx workers run as the nginx user on Alpine, so files the worker reads
+# (the htpasswd file and the config the njs handler loads) must be group
+# readable. Try root:nginx at 640, fall back to 644 when the group is absent.
+worker_readable() {
+    if getent group nginx >/dev/null 2>&1; then
+        chgrp nginx "$1" 2>/dev/null || true
+        chmod 640 "$1" 2>/dev/null || true
+    else
+        chmod 644 "$1" 2>/dev/null || true
+    fi
+}
 AUTH_ENABLED=0
 if [ -n "$DASHBOARD_USER" ]; then
     AUTH_ENABLED=1
     sha1=$(printf '%s' "$DASHBOARD_PASS" | openssl dgst -sha1 -binary | openssl base64 | tr -d '\n')
     printf '%s:{SHA}%s\n' "$DASHBOARD_USER" "$sha1" > "$HTPASSWD"
-    chmod 600 "$HTPASSWD"
+    worker_readable "$HTPASSWD"
 fi
+worker_readable "$CONF_FILE"
 
 # --- certificates ----------------------------------------------------------
 if [ -z "$CERT_DIR" ]; then

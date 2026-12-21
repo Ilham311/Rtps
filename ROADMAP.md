@@ -8,8 +8,9 @@ what is next. It is deliberately short; the README has how to run it.
 
 - HLS part duration, segment max size, and directory are configurable
   (`HLS_PART_DURATION`, `HLS_SEGMENT_MAX_SIZE`, `HLS_DIRECTORY`).
-- `hlsTrustedProxies` is set to loopback and `/hls/` forwards
-  `X-Forwarded-For`, so logs show the real client, not `127.0.0.1`.
+- `hlsTrustedProxies` is empty and `/hls/` clears `X-Forwarded-For` /
+  `X-Real-IP`, so MediaMTX sees a stable loopback peer and the LL-HLS session
+  cookie survives the Railway edge.
 - Dashboard preview respects `config.hls_variant` instead of always asking for
   LL-HLS.
 - Recordings default to `/data/recordings` (the volume) and fall back to
@@ -30,11 +31,19 @@ what is next. It is deliberately short; the README has how to run it.
   not just "HTTP 400".
 - Boot warns when the file's `RTMP_PORT` disagrees with the Railway TCP
   application port, since the file wins and ingestion would land on the wrong port.
+- `AUTO_SECRETS=1` generates a random `STREAM_KEY`, `DASHBOARD_USER=admin`, and
+  `DASHBOARD_PASS` on first boot, writes them atomically to `/data/rtps.conf`,
+  prints them once to the log, and enables dashboard basic auth.
+- The htpasswd file and config are group readable by the nginx worker on Alpine.
+- `railway.toml` pins the Dockerfile builder, `/healthz` healthcheck, restart
+  policy, and zero overlap/draining on deploy.
+- The recordings browser lives in the dashboard Playback panel
+  (`dashboard/assets/player.js`) with play, download, and confirmed delete.
+- Latency-critical HLS fixes: relative redirects, `auth_request` playback gate,
+  and session IP pinned to loopback after the Railway edge changes XFF.
 
 ## Next
 
-- A recordings browser UI on top of `/api/rtps/recordings` (the endpoint and
-  path guard exist; there is no page yet).
 - A strict Content-Security-Policy. The dashboard inlines an SVG favicon and
   loads `hls.js` as a vendored script, so a CSP needs either hashes for the
   inline styles or a nonce. Until then only the baseline headers are set.

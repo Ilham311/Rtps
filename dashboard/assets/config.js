@@ -12,6 +12,7 @@
     DASHBOARD_PASS: { group: "security", label: "Dashboard password", secret: true },
     RTMPS_ENABLE: { group: "security", type: "toggle", label: "RTMPS" },
     RTMPS_CERT_DAYS: { group: "security", label: "Certificate days" },
+    AUTO_SECRETS: { group: "security", type: "toggle", label: "Auto-generate secrets", hint: "First boot fills a random stream key and dashboard login when they are empty." },
     TRANSCODE_ENABLE: { group: "transcode", type: "toggle", label: "Adaptive bitrate" },
     TRANSCODE_PROFILES: { group: "transcode", label: "Renditions", hint: "name:width:height:kbps, comma separated." },
     TRANSCODE_PRESET: { group: "transcode", type: "select", options: ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] },
@@ -45,7 +46,8 @@
     RECORD_SEGMENT: 1, RECORD_DELETE_AFTER: 1, RECORD_PATH: 1, HLS_VARIANT: 1, HLS_SEGMENT_DURATION: 1,
     HLS_SEGMENT_COUNT: 1, HLS_PART_DURATION: 1, HLS_SEGMENT_MAX_SIZE: 1, HLS_DIRECTORY: 1,
     HLS_ALWAYS_REMUX: 1, HLS_ALLOW_ORIGINS: 1, READ_TIMEOUT: 1, WRITE_QUEUE_SIZE: 1,
-    DASHBOARD_USER: 1, DASHBOARD_PASS: 1, STREAM_KEY: 1, APP: 1, METRICS_ENABLE: 1
+    DASHBOARD_USER: 1, DASHBOARD_PASS: 1, STREAM_KEY: 1, APP: 1, METRICS_ENABLE: 1,
+    AUTO_SECRETS: 1
   };
 
   var config = null;

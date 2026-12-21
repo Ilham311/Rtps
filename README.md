@@ -47,11 +47,22 @@ Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis temp
 | `HLS_DIRECTORY` | kosong | Kosong berarti segmen di RAM. Path absolut memindahkannya ke disk. |
 | `HLS_ALWAYS_REMUX` | `1` | Selalu siapkan HLS walau belum ada penonton. |
 | `RECORD_PATH` | `/data/recordings` | Direktori rekaman. Bila `/data` tidak bisa ditulis, jatuh ke `/tmp/recordings`. |
+| `AUTO_SECRETS` | `1` | Boot pertama mengisi `STREAM_KEY`, `DASHBOARD_USER=admin`, dan `DASHBOARD_PASS` acak bila kosong. `0` membiarkannya kosong. |
 | `STREAM_KEY` | kosong | Bila diisi, publish wajib `?user=publisher&pass=<STREAM_KEY>`. |
 | `DASHBOARD_USER` / `DASHBOARD_PASS` | kosong | Basic auth untuk dashboard, `/config.json`, dan `/api/`. |
 | `PUBLIC_RTMP_URL` | kosong | Override URL publik, misal `rtmp://stream.contoh.com:1935`. |
 
 Stream key, password dashboard, dan sertifikat tidak pernah ditulis ke `config.json`.
+
+## Keamanan otomatis
+
+Dengan `AUTO_SECRETS=1` (bawaan), boot pertama membuat `STREAM_KEY` 32 karakter
+dan login dashboard `admin` dengan password 24 karakter, lalu menulisnya ke
+`/data/rtps.conf` dan mencetaknya **sekali** ke log (`rtps: secret dibuat ...`).
+Nilai yang sudah ada tidak diubah dan tidak dicetak lagi. Pasang volume `/data`
+supaya secret dan sertifikat bertahan setelah redeploy; tanpa volume semua
+secret dibuat ulang setiap start. Untuk menonaktifkan, set `AUTO_SECRETS=0`.
+Rotasi stream key bisa lewat dashboard (`Player` / `Stream key`).
 
 ## Endpoint
 
