@@ -10,7 +10,8 @@ const ALLOWED = [
   'TRANSCODE_ENABLE', 'TRANSCODE_PROFILES', 'TRANSCODE_PRESET', 'TRANSCODE_TUNE',
   'TRANSCODE_AUDIO_KBPS', 'TRANSCODE_GOP',
   'RECORD_ENABLE', 'RECORD_FORMAT', 'RECORD_SEGMENT', 'RECORD_DELETE_AFTER', 'RECORD_PATH',
-  'HLS_SEGMENT_DURATION', 'HLS_SEGMENT_COUNT', 'HLS_ALWAYS_REMUX', 'HLS_ALLOW_ORIGINS',
+  'HLS_SEGMENT_DURATION', 'HLS_SEGMENT_COUNT', 'HLS_PART_DURATION', 'HLS_SEGMENT_MAX_SIZE',
+  'HLS_DIRECTORY', 'HLS_ALWAYS_REMUX', 'HLS_ALLOW_ORIGINS',
   'PATH_MAX_READERS', 'READ_TIMEOUT', 'WRITE_QUEUE_SIZE',
   'HOOK_ONLINE', 'HOOK_UNAVAILABLE', 'HOOK_READ', 'HOOK_UNREAD',
   'METRICS_ENABLE',
@@ -58,6 +59,21 @@ function get(r) {
 }
 
 function put(r) {
+  // Basic auth credentials are re-sent by the browser, so a page on another
+  // origin could PUT here. A cross-origin text/plain PUT is a CORS "simple
+  // request" that needs no preflight, so refuse any request whose Origin does
+  // not match this host. Same-origin PUTs either omit Origin or match it.
+  const origin = r.headersIn['Origin'];
+  if (origin) {
+    const host = r.headersIn['Host'] || '';
+    // Compare the origin's authority (scheme://authority) to this host without
+    // relying on URL, which is not guaranteed in every njs build.
+    const m = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)\/?$/i.exec(origin);
+    if (!m || m[1] !== host) {
+      return fail(r, 403, 'cross-origin config writes are not allowed');
+    }
+  }
+
   const body = r.requestText || '';
   if (body.length > MAX_BODY) return fail(r, 413, 'config too large');
 
@@ -101,4 +117,77 @@ function handler(r) {
   return get(r);
 }
 
-export default { handler };
+/* ---------- recordings browser ----------
+ * Adapted from mediamtx-connect's recordings-fs: resolve a requested stream
+ * name inside the recordings directory and refuse anything that escapes it,
+ * then list the segment files. MediaMTX writes <dir>/<app>/<name>/<ts>.<ext>.
+ */
+
+// safeJoin returns base/segments or null when the result escapes base. A path
+// name that would resolve outside the recordings root is rejected outright.
+function safeJoin(base, segments) {
+  var baseAbs = base.replace(/\/+$/, '');
+  var rel = segments.join('/');
+  // Reject any segment that is empty, '.', '..', or absolute.
+  var parts = rel.split('/');
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    if (p === '' || p === '.' || p === '..' || p.indexOf('\0') !== -1) return null;
+  }
+  return baseAbs + '/' + parts.join('/');
+}
+
+function isRecordingSegment(name) {
+  if (name.charAt(0) === '.') return false;
+  var m = /\.(mp4|ts|mkv|flv)$/i.exec(name);
+  return !!m;
+}
+
+function recordings(r) {
+  var base = r.variables.rtps_record_dir;
+  if (!base) return fail(r, 503, 'recordings directory is not configured');
+  // Optional ?stream=live/name filters to one stream's directory.
+  var stream = r.args.stream || '';
+  var want = stream ? stream.split('/') : null;
+
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+
+  try {
+    var dirs = fs.readdirSync(base, { withFileTypes: true });
+    var out = [];
+    for (var i = 0; i < dirs.length; i++) {
+      if (!dirs[i].isDirectory()) continue;
+      var appDir = safeJoin(base, [dirs[i].name]);
+      if (!appDir) continue;
+      var subs = fs.readdirSync(appDir, { withFileTypes: true });
+      for (var j = 0; j < subs.length; j++) {
+        if (!subs[j].isDirectory()) continue;
+        if (want && (dirs[i].name !== want[0] || subs[j].name !== want[1])) continue;
+        var streamDir = safeJoin(base, [dirs[i].name, subs[j].name]);
+        if (!streamDir) continue;
+        var entries = fs.readdirSync(streamDir);
+        var files = [];
+        for (var k = 0; k < entries.length; k++) {
+          if (!isRecordingSegment(entries[k])) continue;
+          var full = safeJoin(base, [dirs[i].name, subs[j].name, entries[k]]);
+          if (!full) continue;
+          var st;
+          try { st = fs.statSync(full); } catch (e) { continue; }
+          files.push({ name: entries[k], size: st.size, mtime: st.mtime.toISOString() });
+        }
+        files.sort(function (a, b) { return a.name < b.name ? 1 : -1; });
+        out.push({ path: dirs[i].name + '/' + subs[j].name, count: files.length, files: files });
+      }
+    }
+    r.return(200, JSON.stringify({ items: out }));
+  } catch (e) {
+    if (e.code === 'ENOENT') {
+      r.return(200, JSON.stringify({ items: [] }));
+      return;
+    }
+    fail(r, 500, 'cannot list recordings: ' + e.message);
+  }
+}
+
+export default { handler, recordings };

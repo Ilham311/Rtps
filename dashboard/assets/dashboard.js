@@ -192,7 +192,7 @@
     if (window.MediaSource && window.MediaSource.isTypeSupported("video/mp4; codecs=\"avc1.42E01E,mp4a.40.2\"")) {
       loadHls().then(function () {
         if (hlsPath !== url || !window.Hls) return;
-        hls = new window.Hls({ liveSyncDurationCount: 2, lowLatencyMode: true });
+        hls = new window.Hls({ liveSyncDurationCount: 2, lowLatencyMode: config && config.hls_variant === "lowLatency" });
         hls.loadSource(url);
         hls.attachMedia(video);
         hls.on(window.Hls.Events.ERROR, function (_evt, data) {
@@ -492,7 +492,7 @@
     if (!conns.length) {
       var empty = el("div", "empty");
       empty.style.padding = "var(--space-5)";
-      empty.appendChild(el("p", null, "No active RTMP connections."));
+      empty.appendChild(el("p", null, "No active connections."));
       els.connsBody.appendChild(empty);
       return;
     }
@@ -500,7 +500,7 @@
     var table = el("table");
     var thead = el("thead");
     var hr = el("tr");
-    ["State", "Path", "Address", "User", "Agent"].forEach(function (label) {
+    ["Protocol", "State", "Path", "Address", "User", "Agent"].forEach(function (label) {
       hr.appendChild(el("th", null, label));
     });
     thead.appendChild(hr);
@@ -508,10 +508,13 @@
     var tbody = el("tbody");
     conns.forEach(function (c) {
       var tr = el("tr");
+      // HLS sessions carry no state; they are readers by definition.
+      var state = c.state || (c.protocol === "HLS" ? "read" : "-");
+      tr.appendChild(el("td", "mono", c.protocol || "RTMP"));
       var stTd = el("td");
-      var st = el("span", "state " + (c.state === "publish" ? "state-live" : "state-idle"));
+      var st = el("span", "state " + (state === "publish" ? "state-live" : "state-idle"));
       st.appendChild(el("span", "dot"));
-      st.appendChild(document.createTextNode(c.state || "-"));
+      st.appendChild(document.createTextNode(state));
       stTd.appendChild(st);
       tr.appendChild(stTd);
       tr.appendChild(el("td", "mono", c.path || "-"));
@@ -566,16 +569,19 @@
     var serverUrl = base;
     var keyExample = app + "/demo";
     if (config.stream_key_required) {
-      keyExample += "?user=publisher&pass=<STREAM_KEY>";
+      keyExample += "?user=publisher&pass=YOUR_STREAM_KEY";
     }
     body.appendChild(urlItem("Server URL", serverUrl));
     body.appendChild(urlItem("Stream key", keyExample));
     if (config.stream_key_required) {
-      var note = el("p", "card-note", "Stream key is required. Append ?user=publisher&pass=<STREAM_KEY> or use the OBS Stream Key field.");
+      var note = el("p", "card-note", "Stream key is required. Append ?user=publisher&pass=YOUR_STREAM_KEY or use the OBS Stream Key field.");
       note.style.marginTop = "var(--space-2)";
       body.appendChild(note);
     }
-    var cmd = "ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv \"" + base + "/" + keyExample + "\"";
+    // The example is pasted into a shell, so the key placeholder must not use
+    // <...>, which the shell would treat as redirection.
+    var cmdKey = config.stream_key_required ? app + "/demo?user=publisher&pass=YOUR_STREAM_KEY" : keyExample;
+    var cmd = "ffmpeg -re -i input.mp4 -c:v libx264 -preset veryfast -tune zerolatency -c:a aac -f flv \"" + base + "/" + cmdKey + "\"";
     body.appendChild(el("pre", "code-block", cmd));
   }
 
@@ -674,9 +680,24 @@
   }
 
   function poll() {
-    Promise.all([fetchJSON("/api/paths/list"), fetchJSON("/api/rtmp/conns/list")]).then(function (results) {
-      var paths = (results[0] && results[0].items) || [];
-      var conns = (results[1] && results[1].items) || [];
+    // A disabled protocol is not routed and its list answers 404. Settle each
+    // request to [] on failure so one absent protocol does not blank the page.
+    function list(url) {
+      return fetchJSON(url).then(function (d) { return (d && d.items) || []; })
+        .catch(function () { return []; });
+    }
+    Promise.all([
+      list("/api/paths/list"),
+      list("/api/rtmp/conns/list"),
+      list("/api/rtmps/conns/list"),
+      list("/api/hls/sessions/list")
+    ]).then(function (results) {
+      var paths = results[0];
+      var conns = [].concat(
+        tag(results[1], "RTMP"),
+        tag(results[2], "RTMPS"),
+        tag(results[3], "HLS")
+      );
       errorCount = 0;
       hideBanner();
       setConn(true, "Connected");
@@ -688,6 +709,10 @@
         showBanner("Could not read the API (" + err.message + "). Showing the last snapshot.", true);
       }
     });
+  }
+
+  function tag(items, proto) {
+    return (items || []).map(function (c) { c.protocol = proto; return c; });
   }
 
   function init() {

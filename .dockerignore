@@ -1,6 +1,6 @@
 .git
 .gitignore
-test
+legacy
 doc
 *.md
 !dashboard/DESIGN.md

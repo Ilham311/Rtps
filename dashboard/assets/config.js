@@ -26,6 +26,9 @@
     RECORD_PATH: { group: "recording", label: "Record path" },
     HLS_SEGMENT_DURATION: { group: "advanced", label: "HLS segment duration" },
     HLS_SEGMENT_COUNT: { group: "advanced", label: "HLS segment count" },
+    HLS_PART_DURATION: { group: "advanced", label: "HLS part duration", hint: "LL-HLS minimum part size, for example 200ms. Lower means lower latency." },
+    HLS_SEGMENT_MAX_SIZE: { group: "advanced", label: "HLS segment max size", hint: "RAM guard per segment, for example 50M." },
+    HLS_DIRECTORY: { group: "advanced", label: "HLS directory", hint: "Blank keeps segments in RAM. Absolute path moves them to disk." },
     HLS_ALWAYS_REMUX: { group: "advanced", type: "toggle", label: "Always remux HLS" },
     HLS_ALLOW_ORIGINS: { group: "advanced", label: "HLS allowed origins" },
     PATH_MAX_READERS: { group: "advanced", label: "Max readers" },
@@ -41,7 +44,8 @@
   var RESTART_KEYS = {
     RTMP_PORT: 1, RTMPS_ENABLE: 1, RTMPS_CERT_DAYS: 1, RECORD_ENABLE: 1, RECORD_FORMAT: 1,
     RECORD_SEGMENT: 1, RECORD_DELETE_AFTER: 1, RECORD_PATH: 1, HLS_VARIANT: 1, HLS_SEGMENT_DURATION: 1,
-    HLS_SEGMENT_COUNT: 1, HLS_ALWAYS_REMUX: 1, HLS_ALLOW_ORIGINS: 1, READ_TIMEOUT: 1, WRITE_QUEUE_SIZE: 1,
+    HLS_SEGMENT_COUNT: 1, HLS_PART_DURATION: 1, HLS_SEGMENT_MAX_SIZE: 1, HLS_DIRECTORY: 1,
+    HLS_ALWAYS_REMUX: 1, HLS_ALLOW_ORIGINS: 1, READ_TIMEOUT: 1, WRITE_QUEUE_SIZE: 1,
     DASHBOARD_USER: 1, DASHBOARD_PASS: 1, STREAM_KEY: 1, APP: 1, METRICS_ENABLE: 1
   };
 
@@ -195,7 +199,14 @@
       body: nextLines.join("\n") + "\n",
       credentials: "same-origin"
     }).then(function (res) {
-      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (!res.ok) {
+        // The handler returns a plain-text reason on 4xx/5xx (for example
+        // "invalid config: unknown key: FOO"). Show it, not just the code.
+        return res.text().then(function (body) {
+          var reason = (body || "").trim();
+          throw new Error(reason ? reason : "HTTP " + res.status);
+        });
+      }
       return res.text();
     });
   }
@@ -223,15 +234,17 @@
     if (!isDirty()) return;
     els.save.disabled = true;
     setStatus(els.status, "Saving...");
+    // Decide which restart-owned keys changed before buildValues() resets
+    // original to the new values, otherwise the comparison is always false.
+    var restart = Object.keys(values).some(function (k) {
+      return RESTART_KEYS[k] && values[k] !== original[k];
+    });
     writeFile(mergedLines()).then(function (text) {
       fileLines = parseFile(text);
       buildValues();
       renderRaw();
       renderGroups();
       syncDirty();
-      var restart = Object.keys(values).some(function (k) {
-        return RESTART_KEYS[k] && values[k] !== original[k];
-      });
       setStatus(els.status, restart ? "Saved. Restart the service to apply listener and security changes." : "Saved.", "ok");
     }).catch(function (err) {
       els.save.disabled = false;

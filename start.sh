@@ -70,11 +70,19 @@ RECORD_ENABLE=0
 RECORD_FORMAT=fmp4
 RECORD_SEGMENT=1h
 RECORD_DELETE_AFTER=
-RECORD_PATH=/tmp/recordings
+RECORD_PATH=/data/recordings
 
 # --- HLS / read ------------------------------------------------------------
 HLS_SEGMENT_DURATION=1s
 HLS_SEGMENT_COUNT=7
+# Minimum LL-HLS part duration. Smaller means lower latency, at a higher
+# request rate; keep it at or below HLS_SEGMENT_DURATION.
+HLS_PART_DURATION=200ms
+# Upper bound on a buffered segment, a guard against RAM exhaustion.
+HLS_SEGMENT_MAX_SIZE=50M
+# Leave empty to keep segments in RAM. Set to an absolute directory (ideally on
+# the /data volume) to offload them to disk.
+HLS_DIRECTORY=
 HLS_ALWAYS_REMUX=1
 PATH_MAX_READERS=0
 READ_TIMEOUT=10s
@@ -110,13 +118,16 @@ RTMPS_CERT_DAYS="3650"
 HLS_VARIANT="lowLatency"
 HLS_SEGMENT_DURATION="1s"
 HLS_SEGMENT_COUNT="7"
+HLS_PART_DURATION="200ms"
+HLS_SEGMENT_MAX_SIZE="50M"
+HLS_DIRECTORY=""
 HLS_ALWAYS_REMUX="1"
 HLS_ALLOW_ORIGINS="*"
 RECORD_ENABLE="0"
 RECORD_FORMAT="fmp4"
 RECORD_SEGMENT="1h"
 RECORD_DELETE_AFTER=""
-RECORD_PATH="/tmp/recordings"
+RECORD_PATH="/data/recordings"
 PATH_MAX_READERS="0"
 READ_TIMEOUT="10s"
 WRITE_QUEUE_SIZE="512"
@@ -176,6 +187,9 @@ while IFS= read -r line || [ -n "$line" ]; do
         HLS_VARIANT) HLS_VARIANT="$val" ;;
         HLS_SEGMENT_DURATION) HLS_SEGMENT_DURATION="$val" ;;
         HLS_SEGMENT_COUNT) HLS_SEGMENT_COUNT="$val" ;;
+        HLS_PART_DURATION) HLS_PART_DURATION="$val" ;;
+        HLS_SEGMENT_MAX_SIZE) HLS_SEGMENT_MAX_SIZE="$val" ;;
+        HLS_DIRECTORY) HLS_DIRECTORY="$val" ;;
         HLS_ALWAYS_REMUX) HLS_ALWAYS_REMUX="$val" ;;
         HLS_ALLOW_ORIGINS) HLS_ALLOW_ORIGINS="$val" ;;
         RECORD_ENABLE) RECORD_ENABLE="$val" ;;
@@ -211,6 +225,30 @@ printf '%s' "$RTMPS_CERT_DAYS" | grep -Eq '^[0-9]{1,5}$' || die "RTMPS_CERT_DAYS
 case "$HLS_VARIANT" in mpegts|fmp4|lowLatency) ;; *) die "HLS_VARIANT harus mpegts, fmp4, atau lowLatency" ;; esac
 is_dur "$HLS_SEGMENT_DURATION" || die "HLS_SEGMENT_DURATION tidak valid (contoh 1s)"
 printf '%s' "$HLS_SEGMENT_COUNT" | grep -Eq '^[0-9]{1,3}$' || die "HLS_SEGMENT_COUNT tidak valid"
+is_dur "$HLS_PART_DURATION" || die "HLS_PART_DURATION tidak valid (contoh 200ms)"
+# LL-HLS parts should be no longer than a segment. MediaMTX accepts a larger
+# value, so warn instead of failing the boot. Compare both in milliseconds.
+dur_ms() {
+    # $1 is a validated duration; print milliseconds.
+    case "$1" in
+        *ms) printf '%s' "${1%ms}" ;;
+        *s) printf '%s' "$(( ${1%s} * 1000 ))" ;;
+        *m) printf '%s' "$(( ${1%m} * 60000 ))" ;;
+        *h) printf '%s' "$(( ${1%h} * 3600000 ))" ;;
+        *) printf '' ;;
+    esac
+}
+part_ms=$(dur_ms "$HLS_PART_DURATION")
+seg_ms=$(dur_ms "$HLS_SEGMENT_DURATION")
+if [ -n "$part_ms" ] && [ -n "$seg_ms" ] && [ "$part_ms" -gt "$seg_ms" ]; then
+    echo "rtps: peringatan, HLS_PART_DURATION lebih besar dari HLS_SEGMENT_DURATION" >&2
+fi
+printf '%s' "$HLS_SEGMENT_MAX_SIZE" | grep -Eq '^[0-9]{1,5}[KMGT]?$' || die "HLS_SEGMENT_MAX_SIZE tidak valid (contoh 50M)"
+case "$HLS_DIRECTORY" in
+    '') ;;
+    /*) ;;
+    *) die "HLS_DIRECTORY harus path absolut atau kosong" ;;
+esac
 printf '%s' "$PATH_MAX_READERS" | grep -Eq '^[0-9]{1,6}$' || die "PATH_MAX_READERS tidak valid"
 is_dur "$READ_TIMEOUT" || die "READ_TIMEOUT tidak valid (contoh 10s)"
 printf '%s' "$WRITE_QUEUE_SIZE" | grep -Eq '^[0-9]{1,6}$' || die "WRITE_QUEUE_SIZE tidak valid"
@@ -218,6 +256,13 @@ case "$RECORD_FORMAT" in fmp4|mpegts) ;; *) die "RECORD_FORMAT harus fmp4 atau m
 is_dur "$RECORD_SEGMENT" || die "RECORD_SEGMENT tidak valid (contoh 1h)"
 is_dur "$RECORD_DELETE_AFTER" || die "RECORD_DELETE_AFTER tidak valid (0s untuk menonaktifkan, kosongkan untuk tidak menghapus)"
 case "$RECORD_PATH" in /*) ;; *) die "RECORD_PATH harus path absolut" ;; esac
+# Keep recordings on the /data volume when it is writable; otherwise fall back
+# to /tmp so RECORD_ENABLE=1 still works in a deploy without a volume.
+if [ "$RECORD_ENABLE" = "1" ] && [ "$RECORD_PATH" = "/data/recordings" ]; then
+    if ! mkdir -p "$RECORD_PATH" 2>/dev/null || [ ! -w "$RECORD_PATH" ]; then
+        RECORD_PATH="/tmp/recordings"
+    fi
+fi
 printf '%s' "$HLS_ALLOW_ORIGINS" | grep -Eq '^(\*|[A-Za-z0-9*._:/-]+(,[A-Za-z0-9*._:/-]+)*)$' || die "HLS_ALLOW_ORIGINS tidak valid"
 if [ -n "$STREAM_KEY" ]; then
     printf '%s' "$STREAM_KEY" | grep -Eq '^[A-Za-z0-9_-]{4,64}$' || die "STREAM_KEY harus 4-64 karakter [A-Za-z0-9_-]"
@@ -251,6 +296,13 @@ else
     RTMP_PORT=1935
 fi
 is_port "$RTMP_PORT" || die "port RTMP tidak valid: $RTMP_PORT"
+# Drift guard: the file wins over the Railway proxy port. If both are set and
+# differ, ingestion will land on a different port than the TCP proxy forwards,
+# so say so instead of failing silently.
+if [ -n "$CFG_RTMP_PORT" ] && [ -n "${RAILWAY_TCP_APPLICATION_PORT:-}" ] \
+        && [ "$CFG_RTMP_PORT" != "$RAILWAY_TCP_APPLICATION_PORT" ]; then
+    echo "rtps: peringatan, RTMP_PORT=$CFG_RTMP_PORT di config mengalahkan RAILWAY_TCP_APPLICATION_PORT=$RAILWAY_TCP_APPLICATION_PORT" >&2
+fi
 
 # --- public URLs -----------------------------------------------------------
 rtmp_url=""
@@ -364,6 +416,15 @@ EOF
     printf 'hlsVariant: %s\n' "$HLS_VARIANT"
     printf 'hlsSegmentDuration: %s\n' "$HLS_SEGMENT_DURATION"
     printf 'hlsSegmentCount: %s\n' "$HLS_SEGMENT_COUNT"
+    printf 'hlsPartDuration: %s\n' "$HLS_PART_DURATION"
+    printf 'hlsSegmentMaxSize: %s\n' "$HLS_SEGMENT_MAX_SIZE"
+    if [ -n "$HLS_DIRECTORY" ]; then
+        [ "$DRY_RUN" = "1" ] || mkdir -p "$HLS_DIRECTORY" 2>/dev/null || true
+        printf 'hlsDirectory: %s\n' "$HLS_DIRECTORY"
+    fi
+    # nginx fronts HLS and forwards X-Forwarded-For; trust loopback so the
+    # client IP in logs is the real one, not 127.0.0.1.
+    printf 'hlsTrustedProxies: ["127.0.0.1", "::1"]\n'
     if [ "$HLS_ALWAYS_REMUX" = "1" ]; then
         printf 'hlsAlwaysRemux: true\n'
     else
@@ -426,6 +487,21 @@ EOF
 # --- nginx config ----------------------------------------------------------
 mkdir -p "$(dirname "$NGINX_CONF")" "$NGINX_HTML"
 
+# sed_value escapes a string for use as the *replacement* half of a sed
+# s|...|...| command: backslash, the delimiter, and & (which sed expands to
+# the matched text). CONF_FILE comes from RTPS_CONFIG and may contain any of
+# these, so it must never be interpolated raw.
+sed_value() {
+    printf '%s' "$1" | sed 's/[\\|&]/\\&/g'
+}
+
+# The recordings browser only has a directory to list when recording is on.
+# Strip double quotes: the value goes into a quoted nginx string.
+RECORD_DIR_FOR_NJS=""
+if [ "$RECORD_ENABLE" = "1" ]; then
+    RECORD_DIR_FOR_NJS=$(printf '%s' "$RECORD_PATH" | tr -d '"')
+fi
+
 auth_lines=""
 if [ "$AUTH_ENABLED" = "1" ]; then
     auth_lines='auth_basic "Rtps"; auth_basic_user_file '"$HTPASSWD"';'
@@ -480,6 +556,12 @@ http {
     js_import rtps from __HTML__/rtps-config.js;
     access_log /dev/stdout;
     server_tokens off;
+    # Baseline security headers. They apply to every response unless a location
+    # overrides them. No CSP is emitted here because the dashboard inlines an
+    # SVG favicon and hls.js is a vendored script; a strict policy needs nonces
+    # or hashes and is tracked in ROADMAP.md.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "same-origin" always;
     client_body_temp_path /tmp/client_temp;
     proxy_temp_path /tmp/proxy_temp;
     fastcgi_temp_path /tmp/fastcgi_temp;
@@ -492,18 +574,41 @@ http {
         root __HTML__;
         index index.html;
 
+        # Readiness, not just liveness: proxy MediaMTX /v3/info so the check
+        # fails (503) while the engine is still booting or has died, instead of
+        # reporting "ok" for a container that serves nothing.
         location = /healthz {
             access_log off;
             default_type text/plain;
-            return 200 "ok\n";
+            proxy_pass http://127.0.0.1:__API_PORT__/v3/info;
+            proxy_set_header Host $host;
+            proxy_connect_timeout 1s;
+            proxy_read_timeout 2s;
+            proxy_intercept_errors on;
+            error_page 400 404 500 502 503 504 = /healthz-down;
+        }
+
+        location = /healthz-down {
+            internal;
+            default_type text/plain;
+            return 503 "not ready\n";
         }
 
         location = /watch {
             try_files /watch.html =404;
+            # add_header in a location replaces the inherited set, so repeat the
+            # global headers. The dashboard offers an <iframe src="/watch">
+            # embed snippet, so allow same-origin framing here only.
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "same-origin" always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
         }
 
         location = /config {
             __AUTH__
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "same-origin" always;
+            add_header X-Frame-Options "DENY" always;
             try_files /config.html =404;
         }
 
@@ -515,9 +620,24 @@ http {
             js_content rtps.handler;
         }
 
+        # Recordings browser. Same auth as the dashboard; the handler lists the
+        # recordings directory under a path-traversal guard.
+        location = /api/rtps/recordings {
+            __AUTH__
+            limit_except GET { deny all; }
+            set $rtps_record_dir "__RECORD_DIR__";
+            js_content rtps.recordings;
+        }
+
         location /assets/ {
             add_header Cache-Control "no-cache";
             try_files $uri =404;
+        }
+
+        # The njs handler is imported above and executed by js_content. It lives
+        # in the docroot, so deny the direct path before the catch-all serves it.
+        location = /rtps-config.js {
+            return 404;
         }
 
         location /vendor/ {
@@ -529,6 +649,9 @@ http {
             proxy_pass http://127.0.0.1:__HLS_PORT__/;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
+            # MediaMTX trusts loopback proxies (hlsTrustedProxies) and reads the
+            # client from X-Forwarded-For, so pass the real remote address.
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
@@ -576,12 +699,15 @@ http {
 
         location / {
             __AUTH__
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "same-origin" always;
+            add_header X-Frame-Options "DENY" always;
             try_files $uri $uri/ =404;
         }
     }
 }
 EOF
-} | sed "s|__PORT__|$PORT|; s|__HTML__|$NGINX_HTML|; s|__AUTH__|$auth_lines|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$CONF_FILE|" > "$NGINX_CONF"
+} | sed "s|__PORT__|$PORT|; s|__HTML__|$(sed_value "$NGINX_HTML")|; s|__AUTH__|$auth_lines|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$(sed_value "$CONF_FILE")|; s|__RECORD_DIR__|$(sed_value "$RECORD_DIR_FOR_NJS")|" > "$NGINX_CONF"
 
 # --- runtime config for the dashboard --------------------------------------
 if [ "$TRANSCODE_ENABLE" = "1" ]; then
@@ -672,6 +798,17 @@ cleanup() {
 trap cleanup TERM INT
 
 rc=0
-wait -n "$MTX_PID" "$NGINX_PID" || rc=$?
+# `wait -n` returns when either child exits. It is BusyBox ash with
+# ENABLE_ASH_BASH_COMPAT (Alpine's default) but not dash; fall back to a
+# poll loop so a shell without it does not abort startup.
+if wait -n 2>/dev/null; then
+    wait -n "$MTX_PID" "$NGINX_PID" || rc=$?
+else
+    while kill -0 "$MTX_PID" 2>/dev/null && kill -0 "$NGINX_PID" 2>/dev/null; do
+        sleep 1
+    done
+    kill -0 "$MTX_PID" 2>/dev/null || wait "$MTX_PID" || rc=$?
+    kill -0 "$NGINX_PID" 2>/dev/null || { wait "$NGINX_PID" || rc=$?; }
+fi
 cleanup
 exit "$rc"

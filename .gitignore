@@ -1,0 +1,15 @@
+# Build artifacts
+*.o
+*.so
+objs/
+.deps/
+
+# Local run scratch (start.sh with overridden paths)
+/data
+*.log
+*.pid
+*.tmp
+
+# Editor and OS noise
+.DS_Store
+*.swp
