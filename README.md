@@ -49,7 +49,7 @@ Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis temp
 | `RECORD_PATH` | `/data/recordings` | Direktori rekaman. Bila `/data` tidak bisa ditulis, jatuh ke `/tmp/recordings`. |
 | `AUTO_SECRETS` | `1` | Boot pertama mengisi `STREAM_KEY`, `DASHBOARD_USER=admin`, dan `DASHBOARD_PASS` acak bila kosong. `0` membiarkannya kosong. |
 | `STREAM_KEY` | kosong | Bila diisi, publish wajib `?user=publisher&pass=<STREAM_KEY>`. |
-| `DASHBOARD_USER` / `DASHBOARD_PASS` | kosong | Basic auth untuk dashboard dan `/api/`. |
+| `DASHBOARD_USER` / `DASHBOARD_PASS` | kosong | Login halaman `/login` (session cookie) untuk dashboard dan `/api/`. |
 | `PUBLIC_RTMP_URL` | kosong | Override URL publik, misal `rtmp://stream.contoh.com:1935`. |
 
 Stream key, password dashboard, dan sertifikat tidak pernah ditulis ke `config.json`.
@@ -76,6 +76,10 @@ Rotasi stream key bisa lewat dashboard (`Player` / `Stream key`).
 | `/api/` | auth | API kontrol MediaMTX (`/v3/`). |
 | `/api/rtps/config` | auth | Baca/tulis `/data/rtps.conf` (GET/PUT). |
 | `/api/rtps/recordings` | auth | Daftar rekaman di `RECORD_PATH`, dengan penjaga path traversal. |
+| `/login` | publik | Halaman masuk (session cookie). |
+| `/api/rtps/session` | publik | Status sesi saat ini. |
+| `/api/rtps/login` | publik (POST) | Masuk dengan `DASHBOARD_USER` / `DASHBOARD_PASS`. |
+| `/api/rtps/logout` | publik (POST) | Keluar dan hapus sesi. |
 | `/config.json` | publik | Konfigurasi publik untuk dashboard dan halaman watch (tanpa secret). |
 
 ## Transcode

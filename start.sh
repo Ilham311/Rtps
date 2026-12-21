@@ -12,7 +12,6 @@ die() {
 NGINX_CONF="${RTPS_NGINX_CONF:-/etc/nginx/nginx.conf}"
 NGINX_HTML="${RTPS_HTML_DIR:-/usr/local/nginx/html}"
 MEDIAMTX_CONF="${RTPS_MEDIAMTX_CONF:-/tmp/mediamtx.yml}"
-HTPASSWD="${RTPS_HTACCESS:-/tmp/rtps.htpasswd}"
 CERT_DIR="${RTPS_CERT_DIR:-}"
 NGINX_BIN="${RTPS_NGINX_BIN:-nginx}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -375,9 +374,10 @@ if [ "$RTMPS_ENABLE" != "1" ]; then
 fi
 
 # --- auth ------------------------------------------------------------------
-# nginx workers run as the nginx user on Alpine, so files the worker reads
-# (the htpasswd file and the config the njs handler loads) must be group
-# readable. Try root:nginx at 640, fall back to 644 when the group is absent.
+# The login page writes a session cookie; nginx asks njs on every protected
+# request. nginx workers run as the nginx user on Alpine, so the config the
+# njs handler loads must be group readable. Try root:nginx at 640, fall back
+# to 644 when the group is absent.
 worker_readable() {
     if getent group nginx >/dev/null 2>&1; then
         chgrp nginx "$1" 2>/dev/null || true
@@ -389,9 +389,6 @@ worker_readable() {
 AUTH_ENABLED=0
 if [ -n "$DASHBOARD_USER" ]; then
     AUTH_ENABLED=1
-    sha1=$(printf '%s' "$DASHBOARD_PASS" | openssl dgst -sha1 -binary | openssl base64 | tr -d '\n')
-    printf '%s:{SHA}%s\n' "$DASHBOARD_USER" "$sha1" > "$HTPASSWD"
-    worker_readable "$HTPASSWD"
 fi
 worker_readable "$CONF_FILE"
 
@@ -568,7 +565,7 @@ fi
 
 auth_lines=""
 if [ "$AUTH_ENABLED" = "1" ]; then
-    auth_lines='auth_basic "Rtps"; auth_basic_user_file '"$HTPASSWD"';'
+    auth_lines='auth_request /_rtps_auth; error_page 401 = @auth_required;'
 fi
 
 if [ "$RTMPS_ENABLE" = "1" ]; then
@@ -620,6 +617,8 @@ http {
     js_import rtps from __HTML__/rtps-config.js;
     js_shared_dict_zone zone=rtps:1m timeout=1d type=string evict;
     js_var $rtps_api http://127.0.0.1:__API_PORT__;
+    js_var $rtps_conf_file __CONF_FILE__;
+    js_var $rtps_auth_enabled __AUTH_FLAG__;
     access_log /dev/stdout;
     server_tokens off;
     # Baseline security headers. They apply to every response unless a location
@@ -667,6 +666,45 @@ http {
             add_header Content-Security-Policy "frame-ancestors *" always;
         }
 
+        location = /login {
+            try_files /login.html =404;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "same-origin" always;
+            add_header X-Frame-Options "DENY" always;
+            add_header Content-Security-Policy "frame-ancestors 'none'" always;
+            add_header Cache-Control "no-store" always;
+        }
+
+        location = /_rtps_auth {
+            internal;
+            limit_except GET { deny all; }
+            js_content rtps.authCheck;
+        }
+
+        location @auth_required {
+            add_header Cache-Control "no-store" always;
+            default_type application/json;
+            if ($request_uri ~ ^/api/) {
+                return 401 '{"error":"unauthenticated"}';
+            }
+            return 302 /login?next=$uri;
+        }
+
+        location = /api/rtps/session {
+            limit_except GET { deny all; }
+            js_content rtps.sessionInfo;
+        }
+
+        location = /api/rtps/login {
+            limit_except POST { deny all; }
+            js_content rtps.login;
+        }
+
+        location = /api/rtps/logout {
+            limit_except POST { deny all; }
+            js_content rtps.logout;
+        }
+
         location = /config {
             __AUTH__
             add_header X-Content-Type-Options "nosniff" always;
@@ -680,14 +718,12 @@ http {
         location = /api/rtps/config {
             __AUTH__
             limit_except GET PUT { deny all; }
-            set $rtps_conf_file __CONF_FILE__;
             js_content rtps.handler;
         }
 
         location = /api/rtps/rotate-key {
             __AUTH__
             limit_except POST { deny all; }
-            set $rtps_conf_file __CONF_FILE__;
             js_content rtps.rotateKey;
         }
 
@@ -861,7 +897,7 @@ http {
     }
 }
 EOF
-} | sed "s|__PORT__|$PORT|; s|__HTML__|$(sed_value "$NGINX_HTML")|; s|__AUTH__|$auth_lines|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$(sed_value "$CONF_FILE")|; s|__RECORD_DIR__|$(sed_value "$RECORD_DIR_FOR_NJS")|" > "$NGINX_CONF"
+} | sed "s|__PORT__|$PORT|; s|__HTML__|$(sed_value "$NGINX_HTML")|; s|__AUTH__|$auth_lines|; s|__AUTH_FLAG__|$AUTH_ENABLED|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$(sed_value "$CONF_FILE")|; s|__RECORD_DIR__|$(sed_value "$RECORD_DIR_FOR_NJS")|" > "$NGINX_CONF"
 
 # --- runtime config for the dashboard --------------------------------------
 if [ "$TRANSCODE_ENABLE" = "1" ]; then

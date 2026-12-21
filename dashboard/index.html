@@ -24,6 +24,10 @@
           <a href="/config">Config</a>
           <a href="/watch">Watch</a>
         </nav>
+        <button id="logout-btn" class="btn btn-ghost" type="button" aria-label="Keluar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-log-out"></use></svg>
+          Keluar
+        </button>
         <span id="live-pill" class="pill" hidden>
           <span class="dot dot-live" aria-hidden="true"></span>
           <span id="live-count">0 live</span>
@@ -158,6 +162,7 @@
   </div>
 
   <script src="/vendor/uplot.min.js" defer></script>
+  <script src="/assets/session.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
   <script src="/assets/player.js" defer></script>
 </body>

@@ -8,7 +8,7 @@
     HLS_VARIANT: { group: "general", label: "HLS variant", type: "select", options: ["lowLatency", "fmp4", "mpegts"] },
     PUBLIC_RTMP_URL: { group: "general", label: "Public RTMP URL", hint: "Optional override, for example rtmp://stream.example.com:1935" },
     STREAM_KEY: { group: "security", label: "Stream key", secret: true, hint: "Blank disables publish authentication." },
-    DASHBOARD_USER: { group: "security", label: "Dashboard user", hint: "With the password, enables basic auth." },
+    DASHBOARD_USER: { group: "security", label: "Dashboard user", hint: "With the password, enables the /login page." },
     DASHBOARD_PASS: { group: "security", label: "Dashboard password", secret: true },
     RTMPS_ENABLE: { group: "security", type: "toggle", label: "RTMPS" },
     RTMPS_CERT_DAYS: { group: "security", label: "Certificate days" },

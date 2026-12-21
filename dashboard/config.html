@@ -23,6 +23,10 @@
           <a href="/config" aria-current="page">Config</a>
           <a href="/watch">Watch</a>
         </nav>
+        <button id="logout-btn" class="btn btn-ghost" type="button" aria-label="Keluar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-log-out"></use></svg>
+          Keluar
+        </button>
         <span id="conn-pill" class="pill">
           <span class="dot" aria-hidden="true"></span>
           <span id="conn-text">Connecting</span>
@@ -115,6 +119,7 @@
     </div>
   </div>
 
+  <script src="/assets/session.js" defer></script>
   <script src="/assets/config.js"></script>
 </body>
 </html>

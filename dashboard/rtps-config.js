@@ -591,5 +591,136 @@ function playbackCheck(r) {
   r.return(204, '');
 }
 
-export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, playbackCheck };
+const SESSION_COOKIE = 'rtps_session';
+const SESSION_TTL = 12 * 3600;
+
+function parseCookies(header) {
+  const out = {};
+  const parts = (header || '').split(';');
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i].trim();
+    const eq = p.indexOf('=');
+    if (eq > 0) out[p.slice(0, eq)] = p.slice(eq + 1);
+  }
+  return out;
+}
+
+function readAuthConfig(r) {
+  const path = r.variables.rtps_conf_file;
+  let user = '';
+  let pass = '';
+  try {
+    const text = fs.readFileSync(path, 'utf8');
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const idx = lines[i].indexOf('=');
+      if (idx <= 0) continue;
+      const k = lines[i].slice(0, idx).trim();
+      if (k === 'DASHBOARD_USER') user = lines[i].slice(idx + 1);
+      else if (k === 'DASHBOARD_PASS') pass = lines[i].slice(idx + 1);
+    }
+  } catch (e) {
+    return { user: '', pass: '' };
+  }
+  return { user: user, pass: pass };
+}
+
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function getSession(r) {
+  const zone = zoneRead(r);
+  if (!zone) return null;
+  const tok = parseCookies(r.headersIn['Cookie'])[SESSION_COOKIE];
+  if (!tok) return null;
+  const raw = zone.get('sess:' + tok);
+  if (!raw) return null;
+  try {
+    const s = JSON.parse(raw);
+    if (!s || typeof s.exp !== 'number' || s.exp < Math.floor(Date.now() / 1000)) {
+      zone.delete('sess:' + tok);
+      return null;
+    }
+    return { token: tok, user: s.user };
+  } catch (e) {
+    return null;
+  }
+}
+
+function isSecureRequest(r) {
+  const proto = r.headersIn['X-Forwarded-Proto'] || '';
+  return proto.toLowerCase() === 'https';
+}
+
+function cookieHeader(r, value, maxAge) {
+  let c = SESSION_COOKIE + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAge;
+  if (isSecureRequest(r)) c += '; Secure';
+  return c;
+}
+
+function authEnabled(r) {
+  return r.variables.rtps_auth_enabled === '1';
+}
+
+function authCheck(r) {
+  if (!authEnabled(r)) return r.return(204, '');
+  if (getSession(r)) return r.return(204, '');
+  return r.return(401, '');
+}
+
+function sessionInfo(r) {
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  const s = getSession(r);
+  r.return(200, JSON.stringify({ authenticated: !!s, authEnabled: authEnabled(r), user: s ? s.user : null }));
+}
+
+function login(r) {
+  if (r.method !== 'POST') return fail(r, 405, 'method not allowed');
+  if (!originAllowed(r)) return fail(r, 403, 'cross-origin login is not allowed');
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  if (!authEnabled(r)) {
+    r.return(200, JSON.stringify({ ok: true, user: 'open' }));
+    return;
+  }
+  let body = {};
+  try {
+    body = JSON.parse(r.requestText || '{}');
+  } catch (e) {
+    return fail(r, 400, 'invalid body');
+  }
+  const user = String(body.user || '');
+  const pass = String(body.pass || '');
+  const cfg = readAuthConfig(r);
+  if (!cfg.user || !cfg.pass || !safeEqual(user, cfg.user) || !safeEqual(pass, cfg.pass)) {
+    r.return(401, JSON.stringify({ error: 'invalid credentials' }));
+    return;
+  }
+  const zone = zoneRead(r);
+  if (!zone) return fail(r, 503, 'session store unavailable');
+  const tok = generateKey();
+  const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;
+  zone.set('sess:' + tok, JSON.stringify({ user: cfg.user, exp: exp }), SESSION_TTL * 1000);
+  r.headersOut['Set-Cookie'] = cookieHeader(r, tok, SESSION_TTL);
+  r.return(200, JSON.stringify({ ok: true, user: cfg.user }));
+}
+
+function logout(r) {
+  if (r.method !== 'POST') return fail(r, 405, 'method not allowed');
+  if (!originAllowed(r)) return fail(r, 403, 'cross-origin logout is not allowed');
+  const zone = zoneRead(r);
+  const tok = parseCookies(r.headersIn['Cookie'])[SESSION_COOKIE];
+  if (zone && tok) zone.delete('sess:' + tok);
+  r.headersOut['Set-Cookie'] = cookieHeader(r, '', 0);
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  r.return(200, JSON.stringify({ ok: true }));
+}
+
+export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, playbackCheck, authCheck, sessionInfo, login, logout };
 
