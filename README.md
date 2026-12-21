@@ -36,7 +36,7 @@ Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis temp
 | `RTMP_PORT` | kosong | Port publik RTMP. Kosong berarti ikut `RAILWAY_TCP_APPLICATION_PORT`, lalu 1935. |
 | `APP` | `live` | Nama aplikasi pada URL publish. |
 | `TRANSCODE_ENABLE` | `1` | Aktifkan transcode rendisi saat stream online. |
-| `TRANSCODE_PROFILES` | `720p:1280:720:2500,480p:854:480:1000,360p:640:360:600` | Daftar `nama:lebar:tinggi:kbps`. |
+| `TRANSCODE_PROFILES` | `1080p:1920:1080:6000,720p:1280:720:2500,480p:854:480:1000,360p:640:360:600` | Daftar `nama:lebar:tinggi:kbps`. |
 | `RTMPS_ENABLE` | `1` | Sediakan RTMPS di port publik yang sama. |
 | `RTMPS_CERT_DAYS` | `3650` | Masa berlaku sertifikat self-signed. |
 | `HLS_VARIANT` | `lowLatency` | `lowLatency`, `fmp4`, atau `mpegts`. |

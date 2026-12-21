@@ -61,7 +61,7 @@ RTMPS_CERT_DAYS=3650
 
 # --- transcode key=value;... -----------------------------------------------
 TRANSCODE_ENABLE=1
-TRANSCODE_PROFILES=720p:1280:720:2500,480p:854:480:1000,360p:640:360:600
+TRANSCODE_PROFILES=1080p:1920:1080:6000,720p:1280:720:2500,480p:854:480:1000,360p:640:360:600
 TRANSCODE_PRESET=veryfast
 TRANSCODE_TUNE=zerolatency
 TRANSCODE_AUDIO_KBPS=128
@@ -110,7 +110,7 @@ fi
 CFG_RTMP_PORT=""
 APP="live"
 TRANSCODE_ENABLE="1"
-TRANSCODE_PROFILES="720p:1280:720:2500,480p:854:480:1000,360p:640:360:600"
+TRANSCODE_PROFILES="1080p:1920:1080:6000,720p:1280:720:2500,480p:854:480:1000,360p:640:360:600"
 TRANSCODE_PRESET="veryfast"
 TRANSCODE_TUNE="zerolatency"
 TRANSCODE_AUDIO_KBPS="128"
@@ -376,8 +376,9 @@ fi
 # --- auth ------------------------------------------------------------------
 # The login page writes a session cookie; nginx asks njs on every protected
 # request. nginx workers run as the nginx user on Alpine, so the config the
-# njs handler loads must be group readable. Try root:nginx at 640, fall back
-# to 644 when the group is absent.
+# njs handler loads must be group readable, and the config directory and file
+# must be group writable so the config editor can save atomically. Try
+# root:nginx, fall back to world-readable when the group is absent.
 worker_readable() {
     if getent group nginx >/dev/null 2>&1; then
         chgrp nginx "$1" 2>/dev/null || true
@@ -386,11 +387,23 @@ worker_readable() {
         chmod 644 "$1" 2>/dev/null || true
     fi
 }
+worker_writable() {
+    if getent group nginx >/dev/null 2>&1; then
+        chgrp nginx "$1" 2>/dev/null || true
+        chmod 660 "$1" 2>/dev/null || true
+        chgrp nginx "$2" 2>/dev/null || true
+        chmod 775 "$2" 2>/dev/null || true
+    else
+        chmod 666 "$1" 2>/dev/null || true
+        chmod 777 "$2" 2>/dev/null || true
+    fi
+}
 AUTH_ENABLED=0
 if [ -n "$DASHBOARD_USER" ]; then
     AUTH_ENABLED=1
 fi
 worker_readable "$CONF_FILE"
+worker_writable "$CONF_FILE" "$(dirname "$CONF_FILE")"
 
 # --- certificates ----------------------------------------------------------
 if [ -z "$CERT_DIR" ]; then
