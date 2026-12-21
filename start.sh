@@ -430,9 +430,7 @@ EOF
         [ "$DRY_RUN" = "1" ] || mkdir -p "$HLS_DIRECTORY" 2>/dev/null || true
         printf 'hlsDirectory: %s\n' "$HLS_DIRECTORY"
     fi
-    # nginx fronts HLS and forwards X-Forwarded-For; trust loopback so the
-    # client IP in logs is the real one, not 127.0.0.1.
-    printf 'hlsTrustedProxies: ["127.0.0.1", "::1"]\n'
+    printf 'hlsTrustedProxies: []\n'
     if [ "$HLS_ALWAYS_REMUX" = "1" ]; then
         printf 'hlsAlwaysRemux: true\n'
     else
@@ -720,6 +718,8 @@ http {
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-For "";
+            proxy_set_header X-Real-IP "";
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
@@ -741,6 +741,8 @@ http {
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-For "";
+            proxy_set_header X-Real-IP "";
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
