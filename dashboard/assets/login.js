@@ -5,6 +5,7 @@
 
   var form, userInput, passInput, submitBtn, errorBox, statusText, toggleBtn, eyeIcon;
   var liveCard, livePill, liveCount, liveText, liveList;
+  var profiles = [];
   var busy = false;
 
   function setError(message) {
@@ -121,6 +122,20 @@
       });
   }
 
+  function isRendition(name) {
+    for (var i = 0; i < profiles.length; i++) {
+      if (name.slice(-profiles[i].length - 1) === "_" + profiles[i]) return true;
+    }
+    return false;
+  }
+
+  function loadProfiles() {
+    return fetch("/watch-config.json", { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (c) { profiles = (c && c.profiles) || []; })
+      .catch(function () { profiles = []; });
+  }
+
   function updateLiveStatus() {
     if (!liveCard) return;
     fetch("/api/rtps/status", { cache: "no-store", credentials: "same-origin" })
@@ -130,8 +145,9 @@
       })
       .then(function (data) {
         var items = (data && data.items) || [];
-        var live = items.filter(function (item) { return !!item.online; });
-        var readers = live.reduce(function (sum, item) { return sum + (item.readers || 0); }, 0);
+        var online = items.filter(function (item) { return !!item.online; });
+        var live = online.filter(function (item) { return !isRendition(item.name); });
+        var readers = online.reduce(function (sum, item) { return sum + (item.readers || 0); }, 0);
         liveList.textContent = "";
         if (!live.length) {
           liveCard.classList.remove("is-live");
@@ -198,7 +214,7 @@
       });
     });
     probeSession();
-    updateLiveStatus();
+    loadProfiles().then(updateLiveStatus);
     setInterval(function () {
       if (!document.hidden) updateLiveStatus();
     }, 5000);

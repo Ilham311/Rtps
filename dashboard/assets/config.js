@@ -154,7 +154,8 @@
     if (key === "HLS_VARIANT" && ["mpegts", "fmp4", "lowLatency"].indexOf(value) === -1) return "Varian HLS tidak valid";
     if (key === "RTMPS_CERT_DAYS" && !/^[0-9]{1,5}$/.test(value)) return "Masa sertifikat harus angka";
     if (durs.indexOf(key) !== -1 && !/^([0-9]{1,6}(ms|s|m|h))?$/.test(value)) return "Durasi tidak valid";
-    if (nums.indexOf(key) !== -1 && !/^[0-9]{1,6}$/.test(value)) return "Harus berupa angka";
+    if (key === "HLS_SEGMENT_COUNT" && !/^[0-9]{1,3}$/.test(value)) return "Jumlah segmen harus 1-3 angka";
+    if ((key === "PATH_MAX_READERS" || key === "WRITE_QUEUE_SIZE") && !/^[0-9]{1,6}$/.test(value)) return "Harus berupa angka";
     if (key === "HLS_SEGMENT_MAX_SIZE" && !/^[0-9]{1,5}[KMGT]?$/.test(value)) return "Ukuran tidak valid";
     if (key === "HLS_DIRECTORY" && value !== "" && value.charAt(0) !== "/") return "Harus path absolut atau kosong";
     if (key === "RECORD_PATH" && value.charAt(0) !== "/") return "Harus path absolut";
@@ -445,6 +446,7 @@
 
   function resetChanges() {
     values = JSON.parse(JSON.stringify(original));
+    showErrors({});
     renderRaw();
     renderGroups();
     syncDirty();

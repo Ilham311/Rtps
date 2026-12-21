@@ -451,18 +451,19 @@
           heading.setAttribute("role", "presentation");
           list.appendChild(heading);
         }
+        var itemIndex = idx;
         var row = el("div", "command-item");
-        row.id = "command-item-" + idx;
+        row.id = "command-item-" + itemIndex;
         row.setAttribute("role", "option");
         row.setAttribute("aria-selected", "false");
-        row.dataset.index = String(idx);
+        row.dataset.index = String(itemIndex);
         var main = el("div", "command-main");
         main.appendChild(el("span", "command-label", item.label));
         if (item.description) main.appendChild(el("span", "command-desc", item.description));
         row.appendChild(main);
         if (item.shortcut) row.appendChild(el("kbd", "kbd", item.shortcut));
         row.addEventListener("click", function () { choose(item); });
-        row.addEventListener("mousemove", function () { setActive(idx); });
+        row.addEventListener("mousemove", function () { setActive(itemIndex); });
         list.appendChild(row);
         idx++;
       });

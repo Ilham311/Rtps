@@ -49,7 +49,7 @@ printf '%s' "$h" | grep -qi '^  Content-Security-Policy:.*frame-ancestors \*' ||
 ok "watch CSP allows embed"
 
 if have curl; then
-    curl -sI -H 'Accept-Encoding: gzip' "$BASE/assets/app.css" | grep -qi '^content-encoding: gzip' || fail "app.css is not gzip encoded"
+    curl -s -D - -o /dev/null -H 'Accept-Encoding: gzip' "$BASE/assets/app.css" | grep -qi '^content-encoding: gzip' || fail "app.css is not gzip encoded"
     ok "gzip enabled"
 else
     h=$(wget -q -O /dev/null --server-response --header='Accept-Encoding: gzip' "$BASE/assets/app.css" 2>&1)

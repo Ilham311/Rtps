@@ -38,8 +38,7 @@ const DUR_KEYS = [
   'RECORD_SEGMENT', 'RECORD_DELETE_AFTER'
 ];
 const NUM_KEYS = [
-  'HLS_SEGMENT_COUNT', 'PATH_MAX_READERS', 'WRITE_QUEUE_SIZE',
-  'TRANSCODE_AUDIO_KBPS', 'TRANSCODE_GOP'
+  'HLS_SEGMENT_COUNT', 'PATH_MAX_READERS', 'WRITE_QUEUE_SIZE'
 ];
 const PRESET_VALUES = [
   'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow',
@@ -77,7 +76,10 @@ function validateValue(key, value) {
   if (key === 'HLS_VARIANT' && ['mpegts', 'fmp4', 'lowLatency'].indexOf(value) === -1) return 'invalid HLS_VARIANT';
   if (key === 'RTMPS_CERT_DAYS' && !/^[0-9]{1,5}$/.test(value)) return 'invalid RTMPS_CERT_DAYS';
   if (DUR_KEYS.indexOf(key) !== -1 && !isDur(value)) return 'invalid duration in ' + key;
-  if (NUM_KEYS.indexOf(key) !== -1 && !/^[0-9]{1,6}$/.test(value)) return 'invalid number in ' + key;
+  if (key === 'HLS_SEGMENT_COUNT' && !/^[0-9]{1,3}$/.test(value)) return 'invalid HLS_SEGMENT_COUNT';
+  if ((key === 'PATH_MAX_READERS' || key === 'WRITE_QUEUE_SIZE') && !/^[0-9]{1,6}$/.test(value)) return 'invalid number in ' + key;
+  if (key === 'TRANSCODE_AUDIO_KBPS' && !/^[0-9]{2,4}$/.test(value)) return 'invalid TRANSCODE_AUDIO_KBPS';
+  if (key === 'TRANSCODE_GOP' && !/^[0-9]{1,4}$/.test(value)) return 'invalid TRANSCODE_GOP';
   if (key === 'HLS_SEGMENT_MAX_SIZE' && !/^[0-9]{1,5}[KMGT]?$/.test(value)) return 'invalid HLS_SEGMENT_MAX_SIZE';
   if (key === 'HLS_DIRECTORY' && value !== '' && value.charAt(0) !== '/') return 'HLS_DIRECTORY must be an absolute path or empty';
   if (key === 'RECORD_PATH' && value.charAt(0) !== '/') return 'RECORD_PATH must be an absolute path';
@@ -529,6 +531,20 @@ function zoneRead(r) {
   return ngx.shared.rtps;
 }
 
+function authZoneRead() {
+  if (typeof ngx === 'undefined' || !ngx.shared) return null;
+  return ngx.shared.rtps_auth || null;
+}
+
+function failHash(s) {
+  var h = 2166136261;
+  for (var i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul ? Math.imul(h, 16777619) : (h * 16777619);
+  }
+  return (h >>> 0) % 512;
+}
+
 function statusOf(prev) {
   if (!prev || typeof prev.t !== 'number') return 'unknown';
   if (!prev.online) return 'offline';
@@ -808,13 +824,14 @@ function login(r) {
   const user = String(body.user || '');
   const pass = String(body.pass || '');
   const zone = zoneRead(r);
+  const failZone = authZoneRead();
   const addr = String(r.remoteAddress || 'unknown').slice(0, 80);
-  const failKey = 'lfail:' + addr + ':' + user.slice(0, 64);
+  const failKey = 'lfail:' + failHash(addr + ':' + user.slice(0, 64));
   const now = Math.floor(Date.now() / 1000);
-  if (zone) {
+  if (failZone) {
     let rec = null;
     try {
-      rec = JSON.parse(zone.get(failKey) || 'null');
+      rec = JSON.parse(failZone.get(failKey) || 'null');
     } catch (e0) {
       rec = null;
     }
@@ -825,16 +842,16 @@ function login(r) {
   }
   const cfg = readAuthConfig(r);
   if (!cfg.user || !cfg.pass || !safeEqual(user, cfg.user) || !safeEqual(pass, cfg.pass)) {
-    if (zone) {
+    if (failZone) {
       let rec = null;
       try {
-        rec = JSON.parse(zone.get(failKey) || 'null');
+        rec = JSON.parse(failZone.get(failKey) || 'null');
       } catch (e1) {
         rec = null;
       }
       const fails = rec && typeof rec.t === 'number' && now - rec.t < LOGIN_WINDOW ? (rec.n || 0) + 1 : 1;
       const until = fails >= LOGIN_MAX_FAILS ? now + LOGIN_WINDOW : 0;
-      zone.set(failKey, JSON.stringify({ n: fails, t: now, until: until }), LOGIN_WINDOW * 1000);
+      failZone.set(failKey, JSON.stringify({ n: fails, t: now, until: until }), LOGIN_WINDOW * 1000);
       if (until) {
         r.headersOut['Retry-After'] = String(LOGIN_WINDOW);
         return r.return(429, JSON.stringify({ error: 'too many attempts', retryAfter: LOGIN_WINDOW }));
@@ -843,7 +860,7 @@ function login(r) {
     r.return(401, JSON.stringify({ error: 'invalid credentials' }));
     return;
   }
-  if (zone) zone.delete(failKey);
+  if (failZone) failZone.delete(failKey);
   if (!zone) return fail(r, 503, 'session store unavailable');
   const tok = generateKey();
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;

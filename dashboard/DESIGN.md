@@ -40,7 +40,7 @@ Motion ladder: 140 / 200 / 280 ms with one cubic-bezier
 `cubic-bezier(.2,.7,.2,1)`. `prefers-reduced-motion` removes animation and
 transform.
 
-## Changes in this pass
+## Keputusan visual di pass ini
 
 - Removed the full-page radial gradient, brand-mark gradient/glow, and card drop
   shadow. The surface ladder and hairline borders carry the hierarchy.

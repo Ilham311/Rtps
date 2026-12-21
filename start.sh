@@ -622,6 +622,7 @@ http {
     default_type application/octet-stream;
     js_import rtps from __HTML__/rtps-config.js;
     js_shared_dict_zone zone=rtps:4m timeout=1d type=string evict;
+    js_shared_dict_zone zone=rtps_auth:256k timeout=1d type=string;
     js_var $rtps_api http://127.0.0.1:__API_PORT__;
     js_var $rtps_conf_file __CONF_FILE__;
     js_var $rtps_auth_enabled __AUTH_FLAG__;

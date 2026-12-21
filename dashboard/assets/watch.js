@@ -13,6 +13,7 @@
   var hls = null;
   var loadingStream = false;
   var userPaused = false;
+  var playbackDisabled = false;
   var playToken = 0;
   var activeOnPlaying = null;
   var qualitySignature = "";
@@ -218,6 +219,7 @@
         if (!isCurrent()) return;
         if (d && d.playback === false) {
           loadingStream = false;
+          playbackDisabled = true;
           setOverlay("Playback dimatikan", "Operator sedang mematikan pemutaran publik.", true, true);
           els.liveChip.hidden = true;
           els.playerConn.textContent = "Nonaktif";
@@ -313,6 +315,7 @@
 
   function playCurrent() {
     if (!current) return;
+    playbackDisabled = false;
     var q = currentQuality;
     if (q && !streams.some(function (p) { return p.name === current.name + "_" + q && isLive(p); })) {
       q = "";
@@ -419,9 +422,10 @@
         if (current) {
           var live = isLive(current);
           var isPlaying = !els.video.paused && !els.video.ended && els.video.readyState > 0;
-          if (live && !isPlaying && !loadingStream && !userPaused) {
+          if (live && !isPlaying && !loadingStream && !userPaused && !playbackDisabled) {
             playCurrent();
           } else if (!live && !loadingStream) {
+            userPaused = false;
             if (hls || els.video.currentSrc || els.video.src) destroyPlayer();
             setOverlay("Stream offline", current.name + " sedang tidak live.", true, true);
             els.liveChip.hidden = true;
@@ -512,9 +516,19 @@
     if (els.streamList) els.streamList.appendChild(UI.skeletonRows(2, 3));
     if (!params().controls) els.playBtn.hidden = true;
 
+    function retryPlayback() {
+      playbackDisabled = false;
+      userPaused = false;
+      poll();
+    }
     els.playBtn.addEventListener("click", function () {
       if (els.video.paused) {
         userPaused = false;
+        if (playbackDisabled) {
+          playbackDisabled = false;
+          playCurrent();
+          return;
+        }
         snapToLive();
         els.video.play().catch(function () {});
       } else {
@@ -567,8 +581,8 @@
       }
     });
     document.addEventListener("fullscreenchange", updateFullscreen);
-    els.bannerRetry.addEventListener("click", poll);
-    if (els.overlayRetry) els.overlayRetry.addEventListener("click", poll);
+    els.bannerRetry.addEventListener("click", retryPlayback);
+    if (els.overlayRetry) els.overlayRetry.addEventListener("click", retryPlayback);
     if (els.unmuteBtn) {
       els.unmuteBtn.addEventListener("click", function () {
         els.video.muted = false;
@@ -581,7 +595,7 @@
     document.addEventListener("keydown", function (ev) {
       var target = ev.target;
       var tag = target && target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)) return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A" || (target && target.isContentEditable)) return;
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key.toLowerCase() === "m") {
         ev.preventDefault();
