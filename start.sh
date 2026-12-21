@@ -722,6 +722,7 @@ http {
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
+            absolute_redirect off;
             proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /hls$1;
             add_header Cache-Control "no-store" always;
         }
@@ -738,6 +739,7 @@ http {
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
+            absolute_redirect off;
             proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /preview$1;
             add_header Cache-Control "no-store" always;
         }
