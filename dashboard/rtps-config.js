@@ -29,6 +29,71 @@ function configPath(r) {
   return r.variables.rtps_conf_file;
 }
 
+const FLAG_KEYS = [
+  'TRANSCODE_ENABLE', 'RTMPS_ENABLE', 'HLS_ALWAYS_REMUX', 'RECORD_ENABLE',
+  'METRICS_ENABLE', 'AUTO_SECRETS'
+];
+const DUR_KEYS = [
+  'HLS_SEGMENT_DURATION', 'HLS_PART_DURATION', 'READ_TIMEOUT',
+  'RECORD_SEGMENT', 'RECORD_DELETE_AFTER'
+];
+const NUM_KEYS = [
+  'HLS_SEGMENT_COUNT', 'PATH_MAX_READERS', 'WRITE_QUEUE_SIZE',
+  'TRANSCODE_AUDIO_KBPS', 'TRANSCODE_GOP'
+];
+const PRESET_VALUES = [
+  'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow',
+  'slower', 'veryslow'
+];
+const TUNE_VALUES = [
+  'zerolatency', 'film', 'animation', 'grain', 'stillimage', 'fastdecode', 'none'
+];
+const HOOK_KEYS = ['HOOK_ONLINE', 'HOOK_UNAVAILABLE', 'HOOK_READ', 'HOOK_UNREAD'];
+
+function isPort(v) {
+  if (v === '') return true;
+  if (!/^[0-9]{1,5}$/.test(v)) return false;
+  const n = Number(v);
+  return n >= 1 && n <= 65535;
+}
+
+function isFlag(v) {
+  return v === '0' || v === '1';
+}
+
+function isDur(v) {
+  return /^([0-9]{1,6}(ms|s|m|h))?$/.test(v);
+}
+
+function isProfileList(v) {
+  const part = '[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}';
+  return new RegExp('^' + part + '(,' + part + '){0,4}$').test(v);
+}
+
+function validateValue(key, value) {
+  if (FLAG_KEYS.indexOf(key) !== -1 && !isFlag(value)) return key + ' must be 0 or 1';
+  if (key === 'RTMP_PORT' && !isPort(value)) return 'invalid RTMP_PORT';
+  if (key === 'APP' && !/^[A-Za-z0-9_-]{1,32}$/.test(value)) return 'invalid APP';
+  if (key === 'HLS_VARIANT' && ['mpegts', 'fmp4', 'lowLatency'].indexOf(value) === -1) return 'invalid HLS_VARIANT';
+  if (key === 'RTMPS_CERT_DAYS' && !/^[0-9]{1,5}$/.test(value)) return 'invalid RTMPS_CERT_DAYS';
+  if (DUR_KEYS.indexOf(key) !== -1 && !isDur(value)) return 'invalid duration in ' + key;
+  if (NUM_KEYS.indexOf(key) !== -1 && !/^[0-9]{1,6}$/.test(value)) return 'invalid number in ' + key;
+  if (key === 'HLS_SEGMENT_MAX_SIZE' && !/^[0-9]{1,5}[KMGT]?$/.test(value)) return 'invalid HLS_SEGMENT_MAX_SIZE';
+  if (key === 'HLS_DIRECTORY' && value !== '' && value.charAt(0) !== '/') return 'HLS_DIRECTORY must be an absolute path or empty';
+  if (key === 'RECORD_PATH' && value.charAt(0) !== '/') return 'RECORD_PATH must be an absolute path';
+  if (key === 'RECORD_FORMAT' && ['fmp4', 'mpegts'].indexOf(value) === -1) return 'invalid RECORD_FORMAT';
+  if (key === 'HLS_ALLOW_ORIGINS' && !/^(\*|[A-Za-z0-9*._:/-]+(,[A-Za-z0-9*._:/-]+)*)$/.test(value)) return 'invalid HLS_ALLOW_ORIGINS';
+  if (key === 'STREAM_KEY' && value !== '' && value !== SECRET_MASK && !/^[A-Za-z0-9_-]{4,64}$/.test(value)) return 'invalid STREAM_KEY (4-64 of A-Za-z0-9_-)';
+  if (key === 'DASHBOARD_USER' && value !== '' && !/^[A-Za-z0-9_.-]{1,32}$/.test(value)) return 'invalid DASHBOARD_USER';
+  if (key === 'DASHBOARD_PASS' && value !== '' && value !== SECRET_MASK && !/^[A-Za-z0-9_.!@#%^&*+=:-]{1,128}$/.test(value)) return 'invalid DASHBOARD_PASS';
+  if (key === 'PUBLIC_RTMP_URL' && value !== '' && !/^(rtmps?):\/\/[A-Za-z0-9._-]+(:[0-9]{1,5})?\/?$/.test(value)) return 'invalid PUBLIC_RTMP_URL';
+  if (key === 'TRANSCODE_PRESET' && PRESET_VALUES.indexOf(value) === -1) return 'invalid TRANSCODE_PRESET';
+  if (key === 'TRANSCODE_TUNE' && TUNE_VALUES.indexOf(value) === -1) return 'invalid TRANSCODE_TUNE';
+  if (key === 'TRANSCODE_PROFILES' && value !== '' && !isProfileList(value)) return 'invalid TRANSCODE_PROFILES';
+  if (HOOK_KEYS.indexOf(key) !== -1 && value.indexOf('"') !== -1) return 'double quotes are not allowed in ' + key;
+  return null;
+}
+
 function validateLine(line) {
   if (line === '' || line.charAt(0) === '#') return null;
   const idx = line.indexOf('=');
@@ -37,13 +102,7 @@ function validateLine(line) {
   const value = line.slice(idx + 1);
   if (ALLOWED.indexOf(key) === -1) return 'unknown key: ' + key;
   if (/[\r\n]/.test(value)) return 'newline in value: ' + key;
-  if (key === 'STREAM_KEY' && value !== '' && value !== SECRET_MASK && !/^[A-Za-z0-9_-]{4,64}$/.test(value)) {
-    return 'invalid STREAM_KEY (4-64 of A-Za-z0-9_-)';
-  }
-  if (key === 'HOOK_ONLINE' || key === 'HOOK_UNAVAILABLE' || key === 'HOOK_READ' || key === 'HOOK_UNREAD') {
-    if (value.indexOf('"') !== -1) return 'double quotes are not allowed in ' + key;
-  }
-  return null;
+  return validateValue(key, value);
 }
 
 function maskText(text) {
@@ -105,9 +164,15 @@ function restoreSecrets(r, incoming, previous) {
 function originAllowed(r) {
   const origin = r.headersIn['Origin'];
   if (!origin) return true;
-  const host = r.headersIn['Host'] || '';
+  const host = (r.headersIn['Host'] || '').toLowerCase();
   const m = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)\/?$/i.exec(origin);
-  return !!(m && m[1] === host);
+  return !!(m && m[1].toLowerCase() === host);
+}
+
+function secureFile(path) {
+  try {
+    if (typeof fs.chmodSync === 'function') fs.chmodSync(path, 0o660);
+  } catch (e) {}
 }
 
 function put(r) {
@@ -127,10 +192,21 @@ function put(r) {
   const restored = restoreSecrets(r, body.replace(/\r/g, ''), previous);
   const lines = restored.split('\n');
   const out = [];
+  const values = {};
   for (let i = 0; i < lines.length; i++) {
     const err = validateLine(lines[i]);
     if (err) return fail(r, 400, 'invalid config: ' + err);
+    const eq = lines[i].indexOf('=');
+    if (eq > 0 && lines[i].charAt(0) !== '#') values[lines[i].slice(0, eq).trim()] = lines[i].slice(eq + 1);
     out.push(lines[i]);
+  }
+  const dashUser = values.DASHBOARD_USER || '';
+  const dashPass = values.DASHBOARD_PASS || '';
+  if ((dashUser && !dashPass) || (!dashUser && dashPass)) {
+    return fail(r, 400, 'invalid config: DASHBOARD_USER and DASHBOARD_PASS must be set together');
+  }
+  if (values.TRANSCODE_ENABLE === '1' && !values.TRANSCODE_PROFILES) {
+    return fail(r, 400, 'invalid config: TRANSCODE_PROFILES is required when TRANSCODE_ENABLE=1');
   }
   while (out.length && out[out.length - 1] === '') out.pop();
 
@@ -138,6 +214,7 @@ function put(r) {
   const text = out.join('\n') + '\n';
   try {
     fs.writeFileSync(tmp, text);
+    secureFile(tmp);
     const backup = path + '.bak';
     try {
       fs.unlinkSync(backup);
@@ -145,9 +222,11 @@ function put(r) {
     }
     try {
       fs.copyFileSync(path, backup);
+      secureFile(backup);
     } catch (e2) {
     }
     fs.renameSync(tmp, path);
+    secureFile(path);
     r.headersOut['Cache-Control'] = 'no-store';
     r.return(200, maskText(text));
   } catch (e) {
@@ -331,6 +410,7 @@ function rotateKey(r) {
   const tmp = path + '.tmp';
   try {
     fs.writeFileSync(tmp, lines.join('\n') + '\n');
+    secureFile(tmp);
     const backup = path + '.bak';
     try {
       fs.unlinkSync(backup);
@@ -338,9 +418,11 @@ function rotateKey(r) {
     }
     try {
       fs.copyFileSync(path, backup);
+      secureFile(backup);
     } catch (e1) {
     }
     fs.renameSync(tmp, path);
+    secureFile(path);
   } catch (e) {
     return fail(r, 500, 'cannot write ' + path + ': ' + e.message);
   }
@@ -518,10 +600,37 @@ function publicStatus(r) {
     return;
   }
   const items = [];
+  const withSeries = r.args.series === '1';
   for (let i = 0; i < names.length; i++) {
-    items.push(publicSummary(zone, names[i], true));
+    items.push(publicSummary(zone, names[i], withSeries));
   }
   r.return(200, JSON.stringify({ engine: engine, samples: SAMPLES, playback: playbackState(r), items: items }));
+}
+
+function watchStreams(r) {
+  const base = r.variables.rtps_api || '';
+  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
+  r.headersOut['Cache-Control'] = 'no-store';
+  if (!base) return fail(r, 503, 'engine unavailable');
+  ngx.fetch(base + '/v3/paths/list?itemsPerPage=100')
+    .then(function (res) {
+      if (!res.ok) throw new Error('status ' + res.status);
+      return res.json();
+    })
+    .then(function (data) {
+      const items = ((data && data.items) || []).map(function (p) {
+        return {
+          name: p.name,
+          available: !!p.available,
+          online: !!p.online,
+          readerCount: p.readerCount || 0
+        };
+      });
+      r.return(200, JSON.stringify({ items: items }));
+    })
+    .catch(function (e) {
+      fail(r, 502, 'stream list unavailable: ' + e.message);
+    });
 }
 
 function telemetryDetail(r) {
@@ -593,6 +702,8 @@ function playbackCheck(r) {
 
 const SESSION_COOKIE = 'rtps_session';
 const SESSION_TTL = 12 * 3600;
+const LOGIN_WINDOW = 10 * 60;
+const LOGIN_MAX_FAILS = 5;
 
 function parseCookies(header) {
   const out = {};
@@ -696,12 +807,43 @@ function login(r) {
   }
   const user = String(body.user || '');
   const pass = String(body.pass || '');
+  const zone = zoneRead(r);
+  const addr = String(r.remoteAddress || 'unknown').slice(0, 80);
+  const failKey = 'lfail:' + addr + ':' + user.slice(0, 64);
+  const now = Math.floor(Date.now() / 1000);
+  if (zone) {
+    let rec = null;
+    try {
+      rec = JSON.parse(zone.get(failKey) || 'null');
+    } catch (e0) {
+      rec = null;
+    }
+    if (rec && typeof rec.until === 'number' && rec.until > now) {
+      r.headersOut['Retry-After'] = String(rec.until - now);
+      return r.return(429, JSON.stringify({ error: 'too many attempts', retryAfter: rec.until - now }));
+    }
+  }
   const cfg = readAuthConfig(r);
   if (!cfg.user || !cfg.pass || !safeEqual(user, cfg.user) || !safeEqual(pass, cfg.pass)) {
+    if (zone) {
+      let rec = null;
+      try {
+        rec = JSON.parse(zone.get(failKey) || 'null');
+      } catch (e1) {
+        rec = null;
+      }
+      const fails = rec && typeof rec.t === 'number' && now - rec.t < LOGIN_WINDOW ? (rec.n || 0) + 1 : 1;
+      const until = fails >= LOGIN_MAX_FAILS ? now + LOGIN_WINDOW : 0;
+      zone.set(failKey, JSON.stringify({ n: fails, t: now, until: until }), LOGIN_WINDOW * 1000);
+      if (until) {
+        r.headersOut['Retry-After'] = String(LOGIN_WINDOW);
+        return r.return(429, JSON.stringify({ error: 'too many attempts', retryAfter: LOGIN_WINDOW }));
+      }
+    }
     r.return(401, JSON.stringify({ error: 'invalid credentials' }));
     return;
   }
-  const zone = zoneRead(r);
+  if (zone) zone.delete(failKey);
   if (!zone) return fail(r, 503, 'session store unavailable');
   const tok = generateKey();
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL;
@@ -722,5 +864,5 @@ function logout(r) {
   r.return(200, JSON.stringify({ ok: true }));
 }
 
-export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, playbackCheck, authCheck, sessionInfo, login, logout };
+export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, watchStreams, telemetryDetail, publicPlayback, playbackSet, playbackCheck, authCheck, sessionInfo, login, logout };
 

@@ -20,9 +20,7 @@ and are byte-identical.
 `icons-sprite.svg` is not the full lucide library. It contains only the
 symbols this dashboard uses, combined into one `<symbol>` sprite:
 
-activity, check, clock, copy, database, eye, eye-off, gauge, log-out, maximize,
-pause, play, radio-tower, refresh-cw, server, settings, sliders-horizontal,
-triangle-alert, volume-2, volume-x, wifi-off.
+activity, arrow-right, check, chevron-right, circle-check, clock, copy, database, eye, eye-off, gauge, info, log-out, maximize, pause, play, radio-tower, refresh-cw, search, server, settings, sliders-horizontal, terminal, triangle-alert, volume-2, volume-x, wifi-off, x.
 
 Each symbol keeps `stroke="currentColor"` and `fill="none"` so it inherits the
 CSS color. Add an icon by downloading the single SVG from lucide-static and

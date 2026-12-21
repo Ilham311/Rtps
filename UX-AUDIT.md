@@ -197,3 +197,13 @@ Deliberate limits stated up front, with the file that limits them:
 - Long history: no database. The ring buffer is 60 samples in memory
   (`js_shared_dict_zone` size 256k). Session history across days would need
   storage, which is out of scope; the current session window is shown.
+
+## Final production pass
+
+The final pass kept the castr-derived console layout and tokens. It removed
+decorative gradients, orbs, and fake pulsing status, added real live status on
+login, made dashboard updates incremental, added a signal timeline with lazy
+uPlot, added a real activity feed, split public and admin config, added strict
+CSP and security headers through nginx includes, enabled gzip, added login rate
+limiting, and completed config validation. Watch page live-only locking and
+recordings VOD behavior are unchanged.

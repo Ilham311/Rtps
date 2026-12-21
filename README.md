@@ -2,7 +2,7 @@
 
 Rtps menjalankan satu container berisi MediaMTX (engine streaming), nginx (dashboard, watch, auth, dan gerbang RTMP/RTMPS di satu port), dan ffmpeg (transcode multi-bitrate). Konfigurasi diatur dari satu file di `/data/rtps.conf`, dan `start.sh` yang men-generate seluruh config saat start.
 
-Publish lewat RTMP atau RTMPS ke `live/<nama>`. Tonton lewat halaman `/watch` atau playlist HLS di `/hls/live/<nama>/index.m3u8`. Dashboard di `/` menampilkan stream aktif, kualitas, bitrate, dan koneksi RTMP.
+Publish lewat RTMP atau RTMPS ke `live/<nama>`. Tonton lewat halaman `/watch` atau playlist HLS di `/hls/live/<nama>/index.m3u8`. Dashboard di `/` menampilkan stream aktif, kualitas, bitrate, riwayat sinyal, aktivitas, dan koneksi. Halaman `/watch` live-only: tanpa seek, rewind, atau kontrol kecepatan, dan pemutar selalu dikunci ke live edge. Rekaman di panel Playback tetap bisa di-seek.
 
 ## Deploy ke Railway
 
@@ -29,7 +29,7 @@ Volume `/data` disarankan supaya `/data/rtps.conf` dan sertifikat RTMPS bertahan
 
 ## Konfigurasi `/data/rtps.conf`
 
-Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis template berkomentar. Restart service setelah mengubah.
+Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis template berkomentar. Restart service setelah mengubah setting yang dibaca `start.sh`; parameter transcode berlaku untuk stream berikutnya.
 
 | Key | Default | Arti |
 |---|---|---|
@@ -49,10 +49,10 @@ Format `KEY=VALUE`, satu per baris. Bila file belum ada, `start.sh` menulis temp
 | `RECORD_PATH` | `/data/recordings` | Direktori rekaman. Bila `/data` tidak bisa ditulis, jatuh ke `/tmp/recordings`. |
 | `AUTO_SECRETS` | `1` | Boot pertama mengisi `STREAM_KEY`, `DASHBOARD_USER=admin`, dan `DASHBOARD_PASS` acak bila kosong. `0` membiarkannya kosong. |
 | `STREAM_KEY` | kosong | Bila diisi, publish wajib `?user=publisher&pass=<STREAM_KEY>`. |
-| `DASHBOARD_USER` / `DASHBOARD_PASS` | kosong | Login halaman `/login` (session cookie) untuk dashboard dan `/api/`. |
+| `DASHBOARD_USER` / `DASHBOARD_PASS` | kosong | Login halaman `/login` (session cookie) untuk dashboard, config, `/config.json`, dan `/api/`. |
 | `PUBLIC_RTMP_URL` | kosong | Override URL publik, misal `rtmp://stream.contoh.com:1935`. |
 
-Stream key, password dashboard, dan sertifikat tidak pernah ditulis ke `config.json`.
+Stream key, password dashboard, dan sertifikat tidak pernah ditulis ke `config.json` atau `watch-config.json`.
 
 ## Keamanan otomatis
 
@@ -64,23 +64,30 @@ supaya secret dan sertifikat bertahan setelah redeploy; tanpa volume semua
 secret dibuat ulang setiap start. Untuk menonaktifkan, set `AUTO_SECRETS=0`.
 Rotasi stream key bisa lewat dashboard (`Player` / `Stream key`).
 
+Nginx mengirim CSP, `X-Content-Type-Options`, `Referrer-Policy`,
+`X-Frame-Options` atau `frame-ancestors` sesuai halaman, `Permissions-Policy`,
+dan HSTS. Login dibatasi 5 percobaan gagal per username dan alamat remote dalam
+10 menit. Respons teks (CSS, JS, JSON, SVG) dikompres dengan gzip.
+
 ## Endpoint
 
 | Path | Akses | Isi |
 |---|---|---|
-| `/healthz` | publik | `ok` untuk healthcheck. Sekarang proxy ke `/v3/info`, jadi `503` selama engine belum siap. |
+| `/healthz` | publik | `ok` untuk healthcheck. Proxy ke `/v3/info`, jadi `503` selama engine belum siap. |
 | `/` | auth (bila diaktifkan) | Dashboard broadcast console. |
-| `/watch` | publik | Halaman tonton dengan pemilih stream dan kualitas. |
+| `/watch` | publik | Halaman tonton live-only dengan pemilih stream dan kualitas. |
 | `/hls/` | publik | Playlist dan segmen HLS (LL-HLS). |
-| `/api/streams` | publik | Daftar path untuk halaman watch. |
+| `/api/streams` | publik | Daftar stream minimal untuk halaman watch dan runtime config. |
+| `/api/rtps/status` | publik | Ringkasan telemetry tanpa secret. |
+| `/watch-config.json` | publik | Konfigurasi minimal untuk halaman watch. |
 | `/api/` | auth | API kontrol MediaMTX (`/v3/`). |
-| `/api/rtps/config` | auth | Baca/tulis `/data/rtps.conf` (GET/PUT). |
+| `/config.json` | auth | Konfigurasi dashboard dan config editor, tanpa secret. |
+| `/api/rtps/config` | auth | Baca/tulis `/data/rtps.conf` (GET/PUT) dengan validasi key. |
 | `/api/rtps/recordings` | auth | Daftar rekaman di `RECORD_PATH`, dengan penjaga path traversal. |
 | `/login` | publik | Halaman masuk (session cookie). |
 | `/api/rtps/session` | publik | Status sesi saat ini. |
 | `/api/rtps/login` | publik (POST) | Masuk dengan `DASHBOARD_USER` / `DASHBOARD_PASS`. |
 | `/api/rtps/logout` | publik (POST) | Keluar dan hapus sesi. |
-| `/config.json` | publik | Konfigurasi publik untuk dashboard dan halaman watch (tanpa secret). |
 
 ## Transcode
 
@@ -90,10 +97,11 @@ Saat stream `live/<nama>` online, MediaMTX menjalankan `transcode.sh`, yang meny
 
 - Healthcheck Railway sebaiknya diarahkan ke `/healthz`.
 - RTMPS self-signed memicu peringatan verifikasi di client. Untuk CA lokal, ganti berkas di `/data/certs/rtmps.crt` dan `rtmps.key`.
-- Sisa modul C `nginx-rtmp` dan README aslinya ada di `legacy/nginx-rtmp/` sebagai referensi. `Dockerfile` tidak memakainya.
 - Rencana kerja ada di `ROADMAP.md`. Uji asap ada di `test/smoke.sh`.
 
-## Referensi modul lama
+## Shortcut keyboard
 
-Kode dan dokumentasi nginx-rtmp-module sekarang ada di `legacy/nginx-rtmp/`
-(lihat README di sana). README ini hanya membahas deployment Rtps.
+Dashboard dan Config mendukung `Ctrl/Cmd+K` untuk command palette, `/` untuk
+fokus pencarian, `?` untuk daftar shortcut, `R` untuk memuat ulang data di
+dashboard, dan `Ctrl/Cmd+S` untuk menyimpan perubahan di Config. Watch page
+mendukung `Spasi` untuk play/pause, `M` untuk mute, dan `F` untuk layar penuh.

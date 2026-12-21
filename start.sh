@@ -8,6 +8,11 @@ die() {
     exit 1
 }
 
+RTPS_LIB="${RTPS_LIB:-/usr/local/bin/rtps-lib.sh}"
+[ -r "$RTPS_LIB" ] || RTPS_LIB="$(dirname "$0")/rtps-lib.sh"
+[ -r "$RTPS_LIB" ] || die "library tidak ditemukan: $RTPS_LIB"
+. "$RTPS_LIB"
+
 # --- paths (overridable for local dry-run tests) ---------------------------
 NGINX_CONF="${RTPS_NGINX_CONF:-/etc/nginx/nginx.conf}"
 NGINX_HTML="${RTPS_HTML_DIR:-/usr/local/nginx/html}"
@@ -144,28 +149,6 @@ DASHBOARD_PASS=""
 PUBLIC_RTMP_URL=""
 AUTO_SECRETS="1"
 
-is_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
-is_flag() { [ "$1" = "0" ] || [ "$1" = "1" ]; }
-is_name() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_-]{1,32}$'; }
-is_dur() {
-    # "<N>s", "<N>m", "<N>h" or "<N>ms". Empty is allowed when the caller
-    # accepts it. dash and Android sh mishandle bracket patterns that end in
-    # a unit letter, so strip the suffix with case-sensitive expansions.
-    case "$1" in
-        '') return 0 ;;
-    esac
-    case "$1" in
-        *ms) num=${1%ms} ;;
-        *s) num=${1%s} ;;
-        *m) num=${1%m} ;;
-        *h) num=${1%h} ;;
-        *) return 1 ;;
-    esac
-    case "$num" in
-        ''|*[!0-9]*) return 1 ;;
-    esac
-    [ "${#num}" -le 6 ]
-}
 while IFS= read -r line || [ -n "$line" ]; do
     line=$(printf '%s' "$line" | sed 's/\r$//; s/^[[:space:]]*//; s/[[:space:]]*$//')
     case "$line" in ''|\#*) continue ;; esac
@@ -270,18 +253,6 @@ case "$HLS_VARIANT" in mpegts|fmp4|lowLatency) ;; *) die "HLS_VARIANT harus mpeg
 is_dur "$HLS_SEGMENT_DURATION" || die "HLS_SEGMENT_DURATION tidak valid (contoh 1s)"
 printf '%s' "$HLS_SEGMENT_COUNT" | grep -Eq '^[0-9]{1,3}$' || die "HLS_SEGMENT_COUNT tidak valid"
 is_dur "$HLS_PART_DURATION" || die "HLS_PART_DURATION tidak valid (contoh 200ms)"
-# LL-HLS parts should be no longer than a segment. MediaMTX accepts a larger
-# value, so warn instead of failing the boot. Compare both in milliseconds.
-dur_ms() {
-    # $1 is a validated duration; print milliseconds.
-    case "$1" in
-        *ms) printf '%s' "${1%ms}" ;;
-        *s) printf '%s' "$(( ${1%s} * 1000 ))" ;;
-        *m) printf '%s' "$(( ${1%m} * 60000 ))" ;;
-        *h) printf '%s' "$(( ${1%h} * 3600000 ))" ;;
-        *) printf '' ;;
-    esac
-}
 part_ms=$(dur_ms "$HLS_PART_DURATION")
 seg_ms=$(dur_ms "$HLS_SEGMENT_DURATION")
 if [ -n "$part_ms" ] && [ -n "$seg_ms" ] && [ "$part_ms" -gt "$seg_ms" ]; then
@@ -321,8 +292,8 @@ if [ -n "$PUBLIC_RTMP_URL" ]; then
 fi
 case "$TRANSCODE_PRESET" in ultrafast|superfast|veryfast|faster|fast|medium|slow|slower|veryslow) ;; *) die "TRANSCODE_PRESET tidak valid" ;; esac
 case "$TRANSCODE_TUNE" in zerolatency|film|animation|grain|stillimage|fastdecode|none) ;; *) die "TRANSCODE_TUNE tidak valid" ;; esac
-printf '%s' "$TRANSCODE_AUDIO_KBPS" | grep -Eq '^[0-9]{2,4}$' || die "TRANSCODE_AUDIO_KBPS tidak valid"
-printf '%s' "$TRANSCODE_GOP" | grep -Eq '^[0-9]{1,4}$' || die "TRANSCODE_GOP tidak valid"
+is_uint_range "$TRANSCODE_AUDIO_KBPS" 2 4 || die "TRANSCODE_AUDIO_KBPS tidak valid"
+is_uint_range "$TRANSCODE_GOP" 1 4 || die "TRANSCODE_GOP tidak valid"
 if [ "$TRANSCODE_ENABLE" = "1" ]; then
     printf '%s' "$TRANSCODE_PROFILES" | grep -Eq '^[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}(,[A-Za-z0-9-]+:[0-9]{2,5}:[0-9]{2,5}:[0-9]{2,6}){0,4}$' \
         || die "TRANSCODE_PROFILES tidak valid (contoh: 720p:1280:720:2500,360p:640:360:600)"
@@ -581,6 +552,28 @@ if [ "$AUTH_ENABLED" = "1" ]; then
     auth_lines='auth_request /_rtps_auth; error_page 401 = @auth_required;'
 fi
 
+NGINX_DIR=$(dirname "$NGINX_CONF")
+SECURITY_CONF="$NGINX_DIR/rtps-security.conf"
+WATCH_SECURITY_CONF="$NGINX_DIR/rtps-watch-security.conf"
+cat > "$SECURITY_CONF" <<'EOF'
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "same-origin" always;
+add_header X-Frame-Options "DENY" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+add_header Strict-Transport-Security "max-age=15552000" always;
+EOF
+cat > "$WATCH_SECURITY_CONF" <<'EOF'
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors *" always;
+add_header Strict-Transport-Security "max-age=15552000" always;
+EOF
+if [ "$DRY_RUN" != "1" ]; then
+    chmod 644 "$SECURITY_CONF" "$WATCH_SECURITY_CONF" 2>/dev/null || true
+fi
+
 if [ "$RTMPS_ENABLE" = "1" ]; then
     stream_block=$(cat <<'EOF'
 stream {
@@ -628,18 +621,18 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     js_import rtps from __HTML__/rtps-config.js;
-    js_shared_dict_zone zone=rtps:1m timeout=1d type=string evict;
+    js_shared_dict_zone zone=rtps:4m timeout=1d type=string evict;
     js_var $rtps_api http://127.0.0.1:__API_PORT__;
     js_var $rtps_conf_file __CONF_FILE__;
     js_var $rtps_auth_enabled __AUTH_FLAG__;
     access_log /dev/stdout;
     server_tokens off;
-    # Baseline security headers. They apply to every response unless a location
-    # overrides them. No CSP is emitted here because the dashboard inlines an
-    # SVG favicon and hls.js is a vendored script; a strict policy needs nonces
-    # or hashes and is tracked in ROADMAP.md.
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "same-origin" always;
+    gzip on;
+    gzip_vary on;
+    gzip_comp_level 5;
+    gzip_min_length 512;
+    gzip_proxied any;
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
     client_body_temp_path /tmp/client_temp;
     proxy_temp_path /tmp/proxy_temp;
     fastcgi_temp_path /tmp/fastcgi_temp;
@@ -651,6 +644,7 @@ http {
         server_name _;
         root __HTML__;
         index index.html;
+        include __SECURITY_CONF__;
 
         # Readiness, not just liveness: proxy MediaMTX /v3/info so the check
         # fails (503) while the engine is still booting or has died, instead of
@@ -674,17 +668,13 @@ http {
 
         location = /watch {
             try_files /watch.html =404;
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Content-Security-Policy "frame-ancestors *" always;
+            include __WATCH_SECURITY_CONF__;
+            add_header Cache-Control "no-store" always;
         }
 
         location = /login {
             try_files /login.html =404;
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "same-origin" always;
-            add_header X-Frame-Options "DENY" always;
-            add_header Content-Security-Policy "frame-ancestors 'none'" always;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
@@ -695,6 +685,7 @@ http {
         }
 
         location @auth_required {
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
             absolute_redirect off;
             default_type application/json;
@@ -721,10 +712,8 @@ http {
 
         location = /config {
             __AUTH__
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "same-origin" always;
-            add_header X-Frame-Options "DENY" always;
-            add_header Content-Security-Policy "frame-ancestors 'none'" always;
+            include __SECURITY_CONF__;
+            add_header Cache-Control "no-store" always;
             try_files /config.html =404;
         }
 
@@ -765,6 +754,7 @@ http {
         location /_rtps_recordings/ {
             internal;
             alias __RECORD_DIR__/;
+            include __SECURITY_CONF__;
             add_header Cache-Control "private, no-store" always;
         }
 
@@ -796,6 +786,7 @@ http {
         }
 
         location /assets/ {
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-cache";
             try_files $uri =404;
         }
@@ -807,7 +798,8 @@ http {
         }
 
         location /vendor/ {
-            add_header Cache-Control "max-age=86400";
+            include __SECURITY_CONF__;
+            add_header Cache-Control "public, max-age=86400";
             try_files $uri =404;
         }
 
@@ -832,6 +824,7 @@ http {
             proxy_buffering off;
             absolute_redirect off;
             proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /hls$1;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
@@ -855,6 +848,7 @@ http {
             proxy_buffering off;
             absolute_redirect off;
             proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /preview$1;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
@@ -866,8 +860,8 @@ http {
 
         location = /api/streams {
             limit_except GET { deny all; }
-            proxy_pass http://127.0.0.1:__API_PORT__/v3/paths/list?itemsPerPage=100;
-            proxy_set_header Host $host;
+            js_content rtps.watchStreams;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
@@ -876,6 +870,7 @@ http {
             __AUTH__
             proxy_pass http://127.0.0.1:__API_PORT__/v3/;
             proxy_set_header Host $host;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
@@ -884,34 +879,36 @@ http {
             __AUTH__
             proxy_pass http://127.0.0.1:__METRICS_PORT__/metrics;
             proxy_set_header Host $host;
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
         location /assets/schemas/ {
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-cache";
             try_files $uri =404;
         }
 
         location = /config.json {
+            __AUTH__
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
-        location = /domain.json {
+        location = /watch-config.json {
+            include __SECURITY_CONF__;
             add_header Cache-Control "no-store" always;
         }
 
         location / {
             __AUTH__
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header Referrer-Policy "same-origin" always;
-            add_header X-Frame-Options "DENY" always;
-            add_header Content-Security-Policy "frame-ancestors 'none'" always;
+            include __SECURITY_CONF__;
             try_files $uri $uri/ =404;
         }
     }
 }
 EOF
-} | sed "s|__PORT__|$PORT|; s|__HTML__|$(sed_value "$NGINX_HTML")|; s|__AUTH__|$auth_lines|; s|__AUTH_FLAG__|$AUTH_ENABLED|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$(sed_value "$CONF_FILE")|; s|__RECORD_DIR__|$(sed_value "$RECORD_DIR_FOR_NJS")|" > "$NGINX_CONF"
+} | sed "s|__PORT__|$PORT|; s|__HTML__|$(sed_value "$NGINX_HTML")|; s|__AUTH__|$auth_lines|; s|__AUTH_FLAG__|$AUTH_ENABLED|; s|__HLS_PORT__|$HLS_INTERNAL_PORT|; s|__API_PORT__|$API_INTERNAL_PORT|; s|__METRICS_PORT__|$METRICS_INTERNAL_PORT|; s|__CONF_FILE__|$(sed_value "$CONF_FILE")|; s|__RECORD_DIR__|$(sed_value "$RECORD_DIR_FOR_NJS")|; s|__SECURITY_CONF__|$(sed_value "$SECURITY_CONF")|; s|__WATCH_SECURITY_CONF__|$(sed_value "$WATCH_SECURITY_CONF")|" > "$NGINX_CONF"
 
 # --- runtime config for the dashboard --------------------------------------
 if [ "$TRANSCODE_ENABLE" = "1" ]; then
@@ -958,10 +955,14 @@ cat > "$NGINX_HTML/config.json" <<EOF
   "config_path": "$(printf '%s' "$CONF_FILE" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 EOF
-
-# Same document for the dashboard's config editor (no secrets in either).
-cp "$NGINX_HTML/config.json" "$NGINX_HTML/domain.json"
-chmod 644 "$NGINX_HTML/config.json" "$NGINX_HTML/domain.json" 2>/dev/null || true
+cat > "$NGINX_HTML/watch-config.json" <<EOF
+{
+  "app": "$APP",
+  "profiles": $profiles_json,
+  "hls_variant": "$HLS_VARIANT"
+}
+EOF
+chmod 644 "$NGINX_HTML/config.json" "$NGINX_HTML/watch-config.json" 2>/dev/null || true
 
 echo "rtps: config=$CONF_FILE app=$APP http=$PORT rtmp=$RTMP_PORT rtmps=$RTMPS_ENABLE hls=$HLS_VARIANT transcode=$TRANSCODE_ENABLE auth=$AUTH_ENABLED stream_key=$sk_required" >&2
 
@@ -970,6 +971,7 @@ if [ "$DRY_RUN" = "1" ]; then
     echo "  $MEDIAMTX_CONF" >&2
     echo "  $NGINX_CONF" >&2
     echo "  $NGINX_HTML/config.json" >&2
+    echo "  $NGINX_HTML/watch-config.json" >&2
     exit 0
 fi
 

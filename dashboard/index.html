@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Console live streaming Rtps.">
+  <meta name="theme-color" content="#06070b">
   <title>Rtps dashboard</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230062ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/app.css">
-  <link rel="stylesheet" href="/vendor/uplot.min.css">
 </head>
 <body>
-  <div class="shell">
+  <a class="skip-link" href="#main-content">Lewati ke konten</a>
+  <main id="main-content" class="shell">
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">R</span>
@@ -19,6 +21,11 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="cmd-trigger" class="cmd-trigger" type="button" aria-label="Buka command palette" aria-keyshortcuts="Control+K Meta+K">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-search"></use></svg>
+          <span>Cari</span>
+          <kbd class="kbd">Ctrl K</kbd>
+        </button>
         <nav class="nav" aria-label="Navigasi utama">
           <a href="/" aria-current="page">Dashboard</a>
           <a href="/config">Config</a>
@@ -30,13 +37,13 @@
         </button>
         <span id="live-pill" class="pill" hidden>
           <span class="dot dot-live" aria-hidden="true"></span>
-          <span id="live-count">0 live</span>
+          <span id="live-count" role="status" aria-live="polite" aria-atomic="true">0 live</span>
         </span>
-        <span id="conn-pill" class="pill">
+        <span id="conn-pill" class="pill" role="status" aria-live="polite">
           <span class="dot" aria-hidden="true"></span>
-          <span id="conn-text">Connecting</span>
+          <span id="conn-text">Menghubungkan</span>
         </span>
-        <button id="refresh-btn" class="btn btn-icon" type="button" aria-label="Refresh">
+        <button id="refresh-btn" class="btn btn-icon" type="button" aria-label="Muat ulang data" aria-keyshortcuts="r" data-tooltip="Muat ulang data (R)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
         </button>
       </div>
@@ -44,10 +51,10 @@
 
     <div id="banner" class="banner" role="status" hidden>
       <span id="banner-text"></span>
-      <button id="banner-retry" class="btn" type="button">Retry</button>
+      <button id="banner-retry" class="btn" type="button">Coba lagi</button>
     </div>
 
-    <section class="hero" aria-label="Stream stats">
+    <section class="hero" aria-label="Statistik stream">
       <div class="hero-stat">
         <p class="hero-label">Status</p>
         <p id="stat-status" class="hero-value">Offline</p>
@@ -57,19 +64,19 @@
         <p id="stat-bandwidth" class="hero-value">0 <small>kbps</small></p>
       </div>
       <div class="hero-stat">
-        <p class="hero-label">Viewers</p>
+        <p class="hero-label">Penonton</p>
         <p id="stat-viewers" class="hero-value">0</p>
       </div>
       <div class="hero-stat">
-        <p class="hero-label">Resolution</p>
+        <p class="hero-label">Resolusi</p>
         <p id="stat-resolution" class="hero-value">&mdash;</p>
       </div>
       <div class="hero-stat">
-        <p class="hero-label">Video codec</p>
+        <p class="hero-label">Codec video</p>
         <p id="stat-video" class="hero-value">&mdash;</p>
       </div>
       <div class="hero-stat">
-        <p class="hero-label">Audio codec</p>
+        <p class="hero-label">Codec audio</p>
         <p id="stat-audio" class="hero-value">&mdash;</p>
       </div>
     </section>
@@ -78,14 +85,14 @@
       <div class="main-col">
         <section class="card" aria-labelledby="preview-title">
           <div class="card-head">
-            <h2 id="preview-title" class="card-title">Preview player</h2>
+            <h2 id="preview-title" class="card-title">Preview siaran</h2>
             <span id="preview-state" class="state state-idle">idle</span>
           </div>
           <div id="preview-frame" class="preview-frame">
             <video id="preview-video" muted playsinline></video>
             <span id="tally" class="tally tally-idle">Off air</span>
             <div id="preview-empty" class="preview-empty" hidden>
-              <p>Send a stream to see it live here.</p>
+              <p>Kirim stream untuk melihatnya di sini.</p>
             </div>
           </div>
           <div class="preview-foot">
@@ -96,72 +103,152 @@
           </div>
         </section>
 
+        <section class="card" aria-labelledby="signal-title">
+          <div class="card-head">
+            <h2 id="signal-title" class="card-title">Grafik sinyal</h2>
+            <div class="signal-controls">
+              <div class="range-bar" id="signal-metric" role="group" aria-label="Metrik sinyal">
+                <button class="range-btn is-active" type="button" data-metric="bitrate" aria-pressed="true">Bitrate</button>
+                <button class="range-btn" type="button" data-metric="viewers" aria-pressed="false">Penonton</button>
+              </div>
+              <div class="range-bar" id="signal-range" role="group" aria-label="Rentang waktu">
+                <button class="range-btn" type="button" data-range="1m" aria-pressed="false">1m</button>
+                <button class="range-btn is-active" type="button" data-range="5m" aria-pressed="true">5m</button>
+                <button class="range-btn" type="button" data-range="15m" aria-pressed="false">15m</button>
+              </div>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="signal-summary" class="signal-summary"></div>
+            <div id="signal-empty" class="signal-empty" hidden>Pilih stream untuk melihat riwayat sinyal.</div>
+            <div id="signal-chart" class="signal-chart" hidden role="img" aria-label="Grafik riwayat sinyal stream" aria-describedby="signal-summary"></div>
+          </div>
+        </section>
+
         <section class="card" aria-labelledby="streams-title">
           <div class="card-head">
-            <h2 id="streams-title" class="card-title">Streams</h2>
-            <span id="streams-count" class="card-note">0 streams</span>
+            <h2 id="streams-title" class="card-title">Stream</h2>
+            <span id="streams-count" class="card-note">0 stream</span>
           </div>
-          <div id="streams-body"></div>
+          <div class="filter-bar" role="search">
+            <label class="sr-only" for="streams-search">Cari stream</label>
+            <input id="streams-search" class="search-input" type="search" placeholder="Cari stream..." autocomplete="off" spellcheck="false">
+            <div class="filter-chips" role="group" aria-label="Filter status stream">
+              <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">Semua</button>
+              <button class="filter-chip" type="button" data-filter="live" aria-pressed="false">Live</button>
+              <button class="filter-chip" type="button" data-filter="offline" aria-pressed="false">Offline</button>
+              <button class="filter-chip" type="button" data-filter="recording" aria-pressed="false">Recording</button>
+              <button class="filter-chip" type="button" data-filter="stalled" aria-pressed="false">Stalled</button>
+            </div>
+            <label class="sr-only" for="streams-sort">Urutkan stream</label>
+            <select id="streams-sort" class="filter-select">
+              <option value="name">Urut: Nama</option>
+              <option value="viewers">Urut: Penonton</option>
+              <option value="bitrate">Urut: Bitrate</option>
+              <option value="uptime">Urut: Uptime</option>
+            </select>
+          </div>
+          <div id="streams-body" aria-live="polite" aria-busy="true"></div>
         </section>
 
         <section class="card" aria-labelledby="conns-title">
           <div class="card-head">
-            <h2 id="conns-title" class="card-title">Connections</h2>
-            <span id="conns-count" class="card-note">0 active</span>
+            <h2 id="conns-title" class="card-title">Koneksi</h2>
+            <span id="conns-count" class="card-note">0 aktif</span>
           </div>
-          <div id="conns-body"></div>
+          <div id="conns-body" aria-busy="true"></div>
         </section>
 
         <section class="card" aria-labelledby="rec-title">
           <div class="card-head">
-            <h2 id="rec-title" class="card-title">Recordings</h2>
-            <span id="rec-count" class="card-note">0 files</span>
+            <h2 id="rec-title" class="card-title">Rekaman</h2>
+            <span id="rec-count" class="card-note">0 file</span>
           </div>
-          <div id="rec-body"></div>
+          <div id="rec-body" aria-busy="true"></div>
         </section>
       </div>
 
       <aside class="side-col">
         <section class="card" aria-labelledby="onair-title">
-          <div class="panel-head-line" style="padding: var(--space-3) var(--space-4) 0">
-            <h2 id="onair-title" class="card-title">Stream health</h2>
+          <div class="panel-head-line card-head-pad">
+            <h2 id="onair-title" class="card-title">Kesehatan stream</h2>
             <span id="onair-state" class="state state-idle">idle</span>
           </div>
-          <div id="onair-body" class="card-body" style="padding-top:0"></div>
+          <div id="onair-body" class="card-body no-pad-top" aria-busy="true"></div>
+          <details class="disclosure status-legend">
+            <summary>Arti status</summary>
+            <ul class="status-legend-list">
+              <li><span class="dot dot-live" aria-hidden="true"></span>live: stream online dan pembaca tersedia</li>
+              <li><span class="dot dot-idle" aria-hidden="true"></span>offline atau idle: stream belum mengirim</li>
+              <li><span class="dot dot-warn" aria-hidden="true"></span>stalled atau reconnected: pengiriman tersendat atau encoder terhubung ulang</li>
+              <li><span class="dot dot-ok" aria-hidden="true"></span>recording: rekaman sedang aktif</li>
+            </ul>
+          </details>
+        </section>
+
+        <section class="card" aria-labelledby="diag-title">
+          <div class="card-head">
+            <h2 id="diag-title" class="card-title">Diagnostics</h2>
+            <span id="diag-state" class="state state-idle">idle</span>
+          </div>
+          <div id="diag-body" class="card-body" aria-busy="true"></div>
+        </section>
+
+        <section class="card" aria-labelledby="activity-title">
+          <div class="card-head">
+            <h2 id="activity-title" class="card-title">Aktivitas</h2>
+            <span id="activity-count" class="card-note">0 events</span>
+          </div>
+          <div id="activity-body" class="card-body activity-body" aria-live="polite" aria-busy="true"></div>
         </section>
 
         <section class="card" aria-labelledby="source-title">
           <div class="card-head">
-            <h2 id="source-title" class="card-title">Source setup</h2>
+            <h2 id="source-title" class="card-title">Setup sumber</h2>
           </div>
-          <div class="tabs" role="tablist" aria-label="Source protocol">
+          <div class="tabs" role="tablist" aria-label="Protokol sumber">
             <button class="tab" id="tab-rtmp" role="tab" aria-selected="true" aria-controls="source-body" data-proto="rtmp">RTMP</button>
             <button class="tab" id="tab-rtmps" role="tab" aria-selected="false" aria-controls="source-body" data-proto="rtmps">RTMPS</button>
             <button class="tab" id="tab-hls" role="tab" aria-selected="false" aria-controls="source-body" data-proto="hls">HLS</button>
             <button class="tab" id="tab-player" role="tab" aria-selected="false" aria-controls="source-body" data-proto="player">Player</button>
           </div>
-          <div id="source-body" class="card-body"></div>
+          <div id="source-body" class="card-body" role="tabpanel"></div>
         </section>
 
         <section class="card" aria-labelledby="playback-title">
           <div class="card-head">
-            <h2 id="playback-title" class="card-title">Playback</h2>
+            <h2 id="playback-title" class="card-title">Pemutaran</h2>
           </div>
-          <div id="playback-body" class="card-body"></div>
+          <div id="playback-body" class="card-body" aria-busy="true"></div>
         </section>
 
         <section class="card" aria-labelledby="settings-title">
           <div class="card-head">
-            <h2 id="settings-title" class="card-title">Server settings</h2>
+            <h2 id="settings-title" class="card-title">Pengaturan server</h2>
             <a class="card-note" href="/config">Edit config</a>
           </div>
           <div id="settings-body" class="card-body"></div>
         </section>
       </aside>
     </div>
-  </div>
+  </main>
 
-  <script src="/vendor/uplot.min.js" defer></script>
+  <nav class="mobile-nav" aria-label="Navigasi mobile">
+    <a href="/" aria-current="page">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-activity"></use></svg>
+      <span>Dashboard</span>
+    </a>
+    <a href="/config">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-sliders-horizontal"></use></svg>
+      <span>Config</span>
+    </a>
+    <a href="/watch">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-play"></use></svg>
+      <span>Watch</span>
+    </a>
+  </nav>
+
+  <script src="/assets/ui.js" defer></script>
   <script src="/assets/session.js" defer></script>
   <script src="/assets/dashboard.js" defer></script>
   <script src="/assets/player.js" defer></script>

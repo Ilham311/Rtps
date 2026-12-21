@@ -25,8 +25,7 @@ RUN case "$TARGETARCH" in \
     && rm -f /tmp/mediamtx /tmp/mediamtx.tar.gz
 
 COPY dashboard/ /usr/local/nginx/html/
-COPY start.sh /usr/local/bin/start.sh
-COPY transcode.sh /usr/local/bin/transcode.sh
+COPY rtps-lib.sh start.sh transcode.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/start.sh /usr/local/bin/transcode.sh \
     && mkdir -p /etc/rtps
 

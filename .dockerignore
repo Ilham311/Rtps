@@ -1,7 +1,5 @@
 .git
 .gitignore
-legacy
-doc
 *.md
 !dashboard/DESIGN.md
 .dockerignore

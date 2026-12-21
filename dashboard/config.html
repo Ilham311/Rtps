@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Konfigurasi server live streaming Rtps.">
+  <meta name="theme-color" content="#06070b">
   <title>Rtps config</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230062ff%27/%3E%3Ctext x=%2716%27 y=%2722%27 font-family=%27sans-serif%27 font-size=%2718%27 font-weight=%27700%27 fill=%27white%27 text-anchor=%27middle%27%3ER%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <div class="shell">
+  <a class="skip-link" href="#main-content">Lewati ke konten</a>
+  <main id="main-content" class="shell">
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">R</span>
@@ -18,6 +21,11 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="cmd-trigger" class="cmd-trigger" type="button" aria-label="Buka command palette" aria-keyshortcuts="Control+K Meta+K">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-search"></use></svg>
+          <span>Cari</span>
+          <kbd class="kbd">Ctrl K</kbd>
+        </button>
         <nav class="nav" aria-label="Navigasi utama">
           <a href="/">Dashboard</a>
           <a href="/config" aria-current="page">Config</a>
@@ -36,54 +44,61 @@
 
     <div id="banner" class="banner" role="status" hidden>
       <span id="banner-text"></span>
-      <button id="banner-retry" class="btn" type="button">Reload</button>
+      <button id="banner-retry" class="btn" type="button">Muat ulang</button>
     </div>
 
     <div class="workbench">
       <div class="main-col">
         <section class="card" aria-labelledby="settings-title">
           <div class="card-head">
-            <h2 id="settings-title" class="card-title">Streaming settings</h2>
-            <span id="dirty-flag" class="card-note" hidden>Unsaved changes</span>
+            <h2 id="settings-title" class="card-title">Pengaturan streaming</h2>
+            <span id="dirty-flag" class="card-note" hidden>Perubahan belum disimpan</span>
           </div>
-          <div class="tabs" role="tablist" aria-label="Config sections" id="form-tabs">
-            <button class="tab" role="tab" aria-selected="true" data-group="general">General</button>
-            <button class="tab" role="tab" aria-selected="false" data-group="security">Security</button>
-            <button class="tab" role="tab" aria-selected="false" data-group="transcode">Adaptive bitrate</button>
-            <button class="tab" role="tab" aria-selected="false" data-group="recording">Recording</button>
-            <button class="tab" role="tab" aria-selected="false" data-group="advanced">Advanced</button>
+          <div class="tabs" role="tablist" aria-label="Bagian config" id="form-tabs">
+            <button class="tab" role="tab" aria-selected="true" aria-controls="form-groups" data-group="general">Umum</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="form-groups" data-group="security">Keamanan</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="form-groups" data-group="transcode">Bitrate adaptif</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="form-groups" data-group="recording">Rekaman</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="form-groups" data-group="advanced">Lanjutan</button>
           </div>
           <form id="config-form" class="card-body" novalidate>
+            <div class="config-toolbar">
+              <label class="sr-only" for="config-search">Cari setting</label>
+              <input id="config-search" class="search-input" type="search" placeholder="Cari setting..." autocomplete="off" spellcheck="false">
+              <button id="reset-btn" class="btn btn-sm" type="button" disabled>Reset</button>
+            </div>
             <div id="form-loading" class="skeleton-wrap">
               <div class="skeleton skeleton-line w60"></div>
               <div class="skeleton skeleton-line w40"></div>
               <div class="skeleton skeleton-line"></div>
             </div>
-            <div id="form-groups"></div>
+            <div id="restart-notice" class="notice notice-warn" hidden></div>
+            <div id="form-errors" class="error-summary" role="alert" tabindex="-1" hidden></div>
+            <div id="form-groups" role="tabpanel" aria-labelledby="settings-title" aria-busy="true"></div>
             <div class="form-actions">
-              <span id="form-status" class="card-note"></span>
-              <button id="save-btn" class="btn btn-primary" type="submit" disabled>Save changes</button>
+              <span id="form-status" class="card-note" role="status" aria-live="polite"></span>
+              <button id="save-btn" class="btn btn-primary" type="submit" disabled>Simpan perubahan</button>
             </div>
           </form>
         </section>
 
         <section class="card" aria-labelledby="raw-title">
           <div class="card-head">
-            <h2 id="raw-title" class="card-title">Config file</h2>
-            <span class="card-note">KEY=VALUE, edited through the MediaMTX API</span>
+            <h2 id="raw-title" class="card-title">File config</h2>
+            <span class="card-note">KEY=VALUE, ditulis lewat endpoint config</span>
           </div>
           <div class="card-body">
             <div id="raw-readonly" class="notice" hidden>
-              The config file is read-only in this deployment. Set RTPS_CONFIG to a writable path or mount /data.
+              Config file bersifat read-only di deployment ini. Set RTPS_CONFIG ke path yang bisa ditulis atau mount /data.
             </div>
             <div class="field" id="raw-field">
               <label for="raw-text">/data/rtps.conf</label>
               <textarea id="raw-text" spellcheck="false" aria-describedby="raw-hint" disabled></textarea>
-              <span id="raw-hint" class="hint">Keys outside the dashboard form are kept. Restart the service to apply changes.</span>
+              <span id="raw-hint" class="hint">Key di luar form tetap dipertahankan. Restart service untuk menerapkan perubahan.</span>
             </div>
             <div class="form-actions">
-              <span id="raw-status" class="card-note"></span>
-              <button id="raw-save" class="btn" type="button" disabled>Save file</button>
+              <span id="raw-status" class="card-note" role="status" aria-live="polite"></span>
+              <button id="raw-save" class="btn" type="button" disabled>Simpan file</button>
             </div>
           </div>
         </section>
@@ -92,24 +107,25 @@
       <aside class="side-col">
         <section class="card" aria-labelledby="help-title">
           <div class="card-head">
-            <h2 id="help-title" class="card-title">How this works</h2>
+            <h2 id="help-title" class="card-title">Cara kerja</h2>
           </div>
           <div class="card-body">
             <ol class="steps">
-              <li>Changes are written to the running MediaMTX instance through its API. Most paths, users and encoding settings apply immediately.</li>
-              <li>Settings that change listeners (ports, TLS, recording paths) need a service restart. The marker shows which one you touched.</li>
-              <li>The config file keeps the dashboard form and any keys you added by hand. It is the source for the next restart.</li>
+              <li>Form menulis file config lewat endpoint njs, bukan melalui MediaMTX API.</li>
+              <li>Perubahan yang mengubah listener, TLS, path rekaman, HLS, atau autentikasi efektif setelah service di-restart.</li>
+              <li>Parameter transcode berlaku untuk stream berikutnya karena transcode.sh membaca config saat stream mulai.</li>
+              <li>Key yang ditambahkan manual tetap disimpan dan ikut ditulis ulang.</li>
             </ol>
-            <div class="notice" style="margin-top: var(--space-3)">
-              Stream key, dashboard password and the certificate are never shown here.
+            <div class="notice notice-spaced">
+              Stream key, dashboard password, dan sertifikat tidak pernah ditampilkan di sini.
             </div>
           </div>
         </section>
 
         <section class="card" aria-labelledby="runtime-title">
           <div class="card-head">
-            <h2 id="runtime-title" class="card-title">Runtime</h2>
-            <a class="card-note" href="/">Open dashboard</a>
+            <h2 id="runtime-title" class="card-title">Ringkasan runtime</h2>
+            <a class="card-note" href="/">Buka dashboard</a>
           </div>
           <div id="runtime-body" class="card-body">
             <dl class="kv" id="runtime-kv"></dl>
@@ -117,9 +133,25 @@
         </section>
       </aside>
     </div>
-  </div>
+  </main>
 
+  <nav class="mobile-nav" aria-label="Navigasi mobile">
+    <a href="/">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-activity"></use></svg>
+      <span>Dashboard</span>
+    </a>
+    <a href="/config" aria-current="page">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-sliders-horizontal"></use></svg>
+      <span>Config</span>
+    </a>
+    <a href="/watch">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/vendor/icons-sprite.svg#i-play"></use></svg>
+      <span>Watch</span>
+    </a>
+  </nav>
+
+  <script src="/assets/ui.js" defer></script>
   <script src="/assets/session.js" defer></script>
-  <script src="/assets/config.js"></script>
+  <script src="/assets/config.js" defer></script>
 </body>
 </html>

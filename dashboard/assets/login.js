@@ -4,6 +4,7 @@
   function $(id) { return document.getElementById(id); }
 
   var form, userInput, passInput, submitBtn, errorBox, statusText, toggleBtn, eyeIcon;
+  var liveCard, livePill, liveCount, liveText, liveList;
   var busy = false;
 
   function setError(message) {
@@ -29,6 +30,8 @@
     var wrap = $(wrapId);
     if (!wrap) return;
     wrap.classList.toggle("field-invalid", !!bad);
+    var input = wrap.querySelector("input");
+    if (input) input.setAttribute("aria-invalid", bad ? "true" : "false");
   }
 
   function safeNext() {
@@ -70,10 +73,14 @@
         return;
       }
       setBusy(false);
+      markField("field-user", r.status === 401);
       markField("field-pass", true);
       if (r.status === 401) setError("Nama pengguna atau kata sandi salah.");
       else if (r.status === 403) setError("Permintaan lintas origin ditolak.");
-      else setError("Gagal masuk. Coba lagi.");
+      else if (r.status === 429) {
+        var wait = r.data && r.data.retryAfter ? r.data.retryAfter : 600;
+        setError("Terlalu banyak percobaan. Coba lagi dalam " + Math.ceil(wait / 60) + " menit.");
+      } else setError("Gagal masuk. Coba lagi.");
       passInput.select();
     }).catch(function () {
       setBusy(false);
@@ -114,6 +121,58 @@
       });
   }
 
+  function updateLiveStatus() {
+    if (!liveCard) return;
+    fetch("/api/rtps/status", { cache: "no-store", credentials: "same-origin" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var items = (data && data.items) || [];
+        var live = items.filter(function (item) { return !!item.online; });
+        var readers = live.reduce(function (sum, item) { return sum + (item.readers || 0); }, 0);
+        liveList.textContent = "";
+        if (!live.length) {
+          liveCard.classList.remove("is-live");
+          livePill.textContent = "Standby";
+          liveCount.textContent = "0 live";
+          liveText.textContent = "Belum ada stream yang sedang live.";
+          return;
+        }
+        liveCard.classList.add("is-live");
+        livePill.textContent = "On air";
+        liveCount.textContent = live.length + " live";
+        liveText.textContent = readers + " penonton aktif";
+        live.slice(0, 4).forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "login-live-item";
+          var name = document.createElement("span");
+          name.className = "mono";
+          name.textContent = item.name;
+          var meta = document.createElement("span");
+          meta.className = "card-note";
+          meta.textContent = (item.readers || 0) + " menonton";
+          row.appendChild(name);
+          row.appendChild(meta);
+          liveList.appendChild(row);
+        });
+        if (live.length > 4) {
+          var more = document.createElement("span");
+          more.className = "card-note";
+          more.textContent = "+" + (live.length - 4) + " stream lain";
+          liveList.appendChild(more);
+        }
+      })
+      .catch(function () {
+        liveCard.classList.remove("is-live");
+        livePill.textContent = "Status";
+        liveCount.textContent = "Tidak tersedia";
+        liveText.textContent = "Telemetri server tidak dapat dibaca.";
+        liveList.textContent = "";
+      });
+  }
+
   function init() {
     form = $("login-form");
     userInput = $("login-user");
@@ -123,6 +182,11 @@
     statusText = $("login-status");
     toggleBtn = $("toggle-pass");
     eyeIcon = $("eye-icon");
+    liveCard = $("login-side-card");
+    livePill = $("login-live-pill");
+    liveCount = $("login-live-count");
+    liveText = $("login-live-text");
+    liveList = $("login-live-list");
     if (!form) return;
     form.addEventListener("submit", submit);
     toggleBtn.addEventListener("click", togglePassword);
@@ -134,6 +198,13 @@
       });
     });
     probeSession();
+    updateLiveStatus();
+    setInterval(function () {
+      if (!document.hidden) updateLiveStatus();
+    }, 5000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) updateLiveStatus();
+    });
   }
 
   if (document.readyState === "loading") {

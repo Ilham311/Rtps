@@ -4,6 +4,11 @@
 # and publishes each rendition back to MediaMTX as <path>_<profile>.
 set -eu
 
+RTPS_LIB="${RTPS_LIB:-/usr/local/bin/rtps-lib.sh}"
+[ -r "$RTPS_LIB" ] || RTPS_LIB="$(dirname "$0")/rtps-lib.sh"
+[ -r "$RTPS_LIB" ] || exit 1
+. "$RTPS_LIB"
+
 PATH_IN="${1:-}"
 [ -n "$PATH_IN" ] || exit 0
 
@@ -52,8 +57,8 @@ fi
 
 case "$TRANSCODE_PRESET" in ultrafast|superfast|veryfast|faster|fast|medium|slow|slower|veryslow) ;; *) TRANSCODE_PRESET="veryfast" ;; esac
 case "$TRANSCODE_TUNE" in zerolatency|film|animation|grain|stillimage|fastdecode|none) ;; *) TRANSCODE_TUNE="zerolatency" ;; esac
-printf '%s' "$TRANSCODE_AUDIO_KBPS" | grep -Eq '^[0-9]{2,4}$' || TRANSCODE_AUDIO_KBPS=128
-printf '%s' "$TRANSCODE_GOP" | grep -Eq '^[0-9]{1,4}$' || TRANSCODE_GOP=60
+is_uint_range "$TRANSCODE_AUDIO_KBPS" 2 4 || TRANSCODE_AUDIO_KBPS=128
+is_uint_range "$TRANSCODE_GOP" 1 4 || TRANSCODE_GOP=60
 
 FFMPEG="${RTPS_FFMPEG_BIN:-ffmpeg}"
 MEDIAMTX_BIN="${RTPS_MEDIAMTX_BIN:-/usr/local/bin/mediamtx}"
