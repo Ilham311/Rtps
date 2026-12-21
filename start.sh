@@ -720,7 +720,6 @@ http {
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
@@ -742,7 +741,6 @@ http {
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header Cookie $http_cookie;
             proxy_pass_header Set-Cookie;
             proxy_buffering off;
