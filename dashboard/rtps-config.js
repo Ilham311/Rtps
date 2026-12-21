@@ -256,10 +256,7 @@ function recordFile(r) {
   }
   if (!st.isFile()) return fail(r, 400, 'not a file');
   const rel = real.slice(baseReal.length);
-  r.headersOut['X-Accel-Redirect'] = '/_rtps_recordings' + rel;
-  r.headersOut['Content-Disposition'] = 'inline; filename="' + file.replace(/[^A-Za-z0-9._-]/g, '_') + '"';
-  r.headersOut['Cache-Control'] = 'private, no-store';
-  r.return(200, '');
+  r.internalRedirect('/_rtps_recordings' + rel);
 }
 
 function recordDelete(r) {
@@ -595,8 +592,7 @@ function hlsGuard(r) {
       r.return(400, 'invalid path');
       return;
     }
-    r.headersOut['X-Accel-Redirect'] = '/_rtps_hls' + rest;
-    r.return(200, '');
+    r.internalRedirect('/_rtps_hls' + rest);
     return;
   }
   r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
