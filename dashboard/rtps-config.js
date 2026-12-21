@@ -584,21 +584,12 @@ function safeHlsPath(uri) {
   return path + query;
 }
 
-function hlsGuard(r) {
-  if (playbackState(r)) {
-    const rest = safeHlsPath(r.variables.request_uri || r.uri || '');
-    if (rest === null) {
-      r.headersOut['Content-Type'] = 'text/plain; charset=utf-8';
-      r.return(400, 'invalid path');
-      return;
-    }
-    r.internalRedirect('/_rtps_hls' + rest);
-    return;
-  }
-  r.headersOut['Content-Type'] = 'application/json; charset=utf-8';
-  r.headersOut['Cache-Control'] = 'no-store';
-  r.return(503, JSON.stringify({ status: 'playback-disabled' }));
+function playbackCheck(r) {
+  if (!playbackState(r)) return fail(r, 403, 'playback-disabled');
+  const rest = safeHlsPath(r.variables.request_uri || r.uri || '');
+  if (rest === null) return fail(r, 400, 'invalid path');
+  r.return(204, '');
 }
 
-export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, hlsGuard };
+export default { handler, recordings, recordFile, recordDelete, rotateKey, poll, publicStatus, telemetryDetail, publicPlayback, playbackSet, playbackCheck };
 

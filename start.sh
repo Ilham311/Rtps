@@ -706,15 +706,17 @@ http {
             try_files $uri =404;
         }
 
-        location /hls/ {
-            limit_except GET { deny all; }
-            js_content rtps.hlsGuard;
-        }
-
-        location /_rtps_hls/ {
+        location = /_rtps_playback_check {
             internal;
             limit_except GET { deny all; }
-            rewrite ^/_rtps_hls/(.*)$ /$1 break;
+            js_content rtps.playbackCheck;
+        }
+
+        location /hls/ {
+            limit_except GET { deny all; }
+            auth_request /_rtps_playback_check;
+            error_page 403 = @playback_off;
+            rewrite ^/hls/(.*)$ /$1 break;
             proxy_pass http://127.0.0.1:__HLS_PORT__;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
@@ -725,6 +727,11 @@ http {
             absolute_redirect off;
             proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ /hls$1;
             add_header Cache-Control "no-store" always;
+        }
+
+        location @playback_off {
+            default_type application/json;
+            return 503 '{"status":"playback-disabled"}';
         }
 
         location /_preview_hls/ {
