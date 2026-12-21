@@ -683,6 +683,7 @@ http {
 
         location @auth_required {
             add_header Cache-Control "no-store" always;
+            absolute_redirect off;
             default_type application/json;
             if ($request_uri ~ ^/api/) {
                 return 401 '{"error":"unauthenticated"}';
