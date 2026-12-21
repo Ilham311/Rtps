@@ -117,21 +117,35 @@
     function start() {
       if (window.Hls && window.Hls.isSupported()) {
         attachHls(url, video, onError);
-      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = url;
-        video.addEventListener("loadedmetadata", function () {
-          if (p.autoplay) video.play().catch(function () {});
-        }, { once: true });
-        video.addEventListener("error", function () {
-          onError("This browser cannot play this HLS stream.");
-        }, { once: true });
-      } else {
-        loadHls().then(function () {
-          attachHls(url, video, onError);
-        }).catch(function () {
-          onError("This browser does not support HLS.");
-        });
+        return;
       }
+      if (window.MediaSource || window.ManagedMediaSource) {
+        loadHls().then(function () {
+          if (window.Hls && window.Hls.isSupported()) {
+            attachHls(url, video, onError);
+          } else {
+            nativePlay();
+          }
+        }).catch(function () {
+          nativePlay();
+        });
+        return;
+      }
+      nativePlay();
+    }
+
+    function nativePlay() {
+      if (!video.canPlayType("application/vnd.apple.mpegurl")) {
+        onError("This browser does not support HLS.");
+        return;
+      }
+      video.src = url;
+      video.addEventListener("loadedmetadata", function () {
+        if (p.autoplay) video.play().catch(function () {});
+      }, { once: true });
+      video.addEventListener("error", function () {
+        onError("This browser cannot play this HLS stream.");
+      }, { once: true });
     }
 
     fetch("/api/rtps/playback", { cache: "no-store", credentials: "same-origin" })
